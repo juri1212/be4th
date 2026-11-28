@@ -105,6 +105,7 @@ export default function Adventskalender() {
       <PageLayout>
         <article className="advent" lang="de">
           <header className="advent__intro">
+            <p className="eyebrow">Für Franka</p>
             <h1>Adventskalender</h1>
             <p className="lede">Jeden Tag im Dezember leuchtet am Bocholter Rathaus ein Fenster mehr. Dahinter steckt Wissen aus Geschichte und Sport, das niemand braucht.</p>
             <div className="advent__status">

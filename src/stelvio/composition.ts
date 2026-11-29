@@ -36,12 +36,14 @@ export interface PaintStroke {
   pencil: boolean;
   // For a machine rather than a hand: when it reaches each point, as a share of the stroke's time.
   timing?: number[];
+  // How far along the line there is paint, where a machine drives on past the end of it.
+  paintLength?: number;
   seed: number;
   start: number;
   end: number;
 }
 
-export type Sprite = 'car' | 'cyclist';
+export type Sprite = 'car' | 'cyclist' | 'pass';
 
 // The tiny figures, painted last with a fine brush, like the ones in Werner Bronkhorst's paintings.
 export interface Miniature {
@@ -51,6 +53,8 @@ export interface Miniature {
   at: Vec;
   // Direction of travel, in radians.
   angle: number;
+  // How large it is drawn: smaller further up the slope.
+  scale: number;
   seed: number;
   start: number;
   end: number;
@@ -158,6 +162,53 @@ function beyond(points: Vec[], distance: number): Vec {
   return distance < 0 ? add(points[0]!, scale(direction, distance)) : add(points[points.length - 1]!, scale(direction, distance - end));
 }
 
+// ---------- the mountain ----------
+
+// The pass, in the saddle between two summits, where the road goes over the top.
+export const PASS: Vec = [566, 296];
+
+// The skyline from left to right: a big summit on the left, a smaller one on the right, the pass between them.
+const SKYLINE: Vec[] = [
+  [-40, 330],
+  [30, 262],
+  [92, 176],
+  [150, 118],
+  [204, 60],
+  [246, 96],
+  [300, 128],
+  [352, 146],
+  [410, 186],
+  [468, 238],
+  [520, 276],
+  PASS,
+  [606, 284],
+  [650, 238],
+  [694, 172],
+  [734, 124],
+  [770, 152],
+  [840, 226],
+];
+const SUMMITS = [4, 15];
+
+// How far down the skyline is above `x`.
+function skyline(x: number): number {
+  for (let i = 1; i < SKYLINE.length; i++) {
+    const [ax, ay] = SKYLINE[i - 1]!;
+    const [bx, by] = SKYLINE[i]!;
+    if (x <= bx) return ay + (by - ay) * clamp01((x - ax) / (bx - ax));
+  }
+  return SKYLINE[SKYLINE.length - 1]![1];
+}
+
+// The mountain's outline on the canvas, for whatever should disappear behind the skyline.
+export const MOUNTAIN_OUTLINE = `M0 ${skyline(0)} ${SKYLINE.filter(([x]) => x > 0 && x < CANVAS.width)
+  .map(([x, y]) => `L${x} ${y}`)
+  .join(' ')} L${CANVAS.width} ${skyline(CANVAS.width)} L${CANVAS.width} ${CANVAS.height} L0 ${CANVAS.height} Z`;
+
+// How large things are drawn on the slope compared with the bottom of the canvas: up by the pass, which is further
+// away, under half the size.
+export const perspective = (y: number) => lerp(0.45, 1.12, clamp01((y - PASS[1]) / (CANVAS.height - PASS[1])));
+
 // ---------- the road ----------
 
 interface Hairpin {
@@ -170,22 +221,25 @@ interface Hairpin {
 }
 
 // The bends, from the bottom of the canvas to the top. Two wide ones on the way in, then the ladder the pass is
-// known for, tighter towards the top. The real north ramp has 48 hairpins; the canvas has room for about a dozen.
+// known for, drawing in towards the saddle and smaller the further away it gets. The real north ramp has 48
+// hairpins; the canvas has room for about ten.
 function hairpins(rand: () => number): Hairpin[] {
   const out: Hairpin[] = [
     { side: -1, at: [165, 806], r: 46, stretch: 1.1 },
     { side: 1, at: [652, 700], r: 34, stretch: 1.15 },
   ];
   let y = 666;
-  for (let k = 0; y > 150; k++) {
+  for (let k = 0; ; k++) {
     const side = k % 2 === 0 ? -1 : 1;
-    // 0 at the foot of the ladder, 1 at the top, where the bends are tighter and the road further away.
-    const depth = clamp01((620 - y) / 480);
-    const r = lerp(25, 19.5, depth);
-    const center = y - (8 + rand() * 10) - r;
-    // The ladder wanders across the slope, and no two stretches are the same length.
-    const middle = 482 + 56 * Math.sin((666 - center) / 150 + 0.5);
-    const reach = lerp(160, 108, depth) * (0.78 + rand() * 0.44);
+    const size = perspective(y);
+    const r = 25 * size;
+    const center = y - (7 + rand() * 8) * size - r;
+    // Room left above for the last stretch up into the saddle.
+    if (center - r < PASS[1] + 60 * size) break;
+    // 0 at the foot of the ladder, 1 at the pass.
+    const depth = clamp01((666 - center) / (666 - PASS[1]));
+    const middle = lerp(470, PASS[0], depth) + 34 * size * Math.sin((666 - center) / 110 + 0.5);
+    const reach = 175 * size * (0.8 + rand() * 0.35);
     out.push({ side, at: [middle + side * reach, center], r, stretch: 1.02 + rand() * 0.2 });
     y = center - r;
   }
@@ -226,18 +280,18 @@ function buildRoad(): Vec[] {
     const next = HAIRPINS[index + 1];
     if (next) {
       const long = Math.abs(next.at[0] - exit[0]) > 400;
-      traverse(out, exit, heading, [next.at[0], next.at[1] + next.r], heading, (rand() - 0.5) * (long ? 40 : 14));
+      traverse(out, exit, heading, [next.at[0], next.at[1] + next.r], heading, (rand() - 0.5) * (long ? 40 : 12) * perspective(exit[1]));
     } else {
-      // Over the top and out of the picture towards the pass.
-      cubic(out, exit, add(exit, scale(heading, 90)), [exit[0] + heading[0] * 120, 40], [exit[0] + heading[0] * 110, -40]);
+      // The last stretch, up into the saddle and over the pass.
+      const span = length(sub(PASS, exit));
+      cubic(out, exit, add(exit, scale(heading, span * 0.5)), [PASS[0], PASS[1] + span * 0.45], PASS);
     }
   });
   return resample(out);
 }
 
 export const ROAD = buildRoad();
-// The road narrows a little towards the top of the canvas, the way it does further up the slope.
-export const roadWidth = (y: number) => ROAD_WIDTH * lerp(0.84, 1.1, clamp01(y / CANVAS.height));
+export const roadWidth = (y: number) => ROAD_WIDTH * perspective(y);
 export const ROAD_LENGTH = polylineLength(ROAD);
 
 // The point on the road nearest to `target`, and its direction of travel uphill.
@@ -258,6 +312,16 @@ function onRoad(target: Vec) {
 
 const PALETTE = {
   pencil: hex('#55555c'),
+  sky: ['#86c6e8', '#90cdeb', '#7dbfe4', '#99d2ed'].map(hex),
+  skyStreaks: ['#d8eef9', '#b7e0f3', '#eef8fc'].map(hex),
+  snow: hex('#f4f3ee'),
+  snowStreak: hex('#cfdbe6'),
+  snowShade: hex('#a7b7ca'),
+  snowShadeStreak: hex('#d9e3ed'),
+  rockLit: hex('#c5c8c8'),
+  rockLitStreak: hex('#ecebe6'),
+  rockShade: hex('#8794a2'),
+  rockShadeStreak: hex('#b1bdc9'),
   greens: ['#78b644', '#71af40', '#7fbd49', '#6aa93d', '#74b342'].map(hex),
   greenStreaks: ['#b4d34f', '#a3c94b', '#5e9c38'].map(hex),
   light: hex('#9fcb52'),
@@ -266,9 +330,6 @@ const PALETTE = {
   shadeStreak: hex('#3f7d33'),
   greys: ['#b2b8bd', '#a5acb2', '#bfc3c4', '#9aa2a9'].map(hex),
   greyStreaks: ['#dde2e5', '#8a9299', '#c9c3b8'].map(hex),
-  rock: hex('#7c858d'),
-  snow: hex('#f3f2ec'),
-  snowStreak: hex('#c4d0db'),
   road: hex('#2b2a2a'),
   roadStreak: hex('#3b3a39'),
   wall: hex('#e6e3da'),
@@ -300,8 +361,29 @@ function taper(rand: () => number, count: number, width: number): number[] {
   });
 }
 
-// Grass gives way to scree towards the top left, below the pass.
-const isScree = ([x, y]: Vec) => y < 470 - 0.58 * x + 34 * Math.sin(x / 85);
+type Zone = 'sky' | 'summit' | 'scree' | 'meadow';
+
+// Where the summits' rock and snow give way to scree.
+const summitFoot = (x: number) => Math.min(skyline(x) + 135, 380);
+
+// Where the scree gives way to grass, which reaches higher on the right, where the slope gets the sun for longer.
+const grassLine = (x: number) => 490 - 0.12 * x + 26 * Math.sin(x / 70) + 14 * Math.sin(x / 23);
+
+// Sky above the skyline; then rock and snow, scree below that, and grass from there down.
+function zone([x, y]: Vec): Zone {
+  if (y < skyline(x)) return 'sky';
+  if (y < summitFoot(x)) return 'summit';
+  if (y < grassLine(x)) return 'scree';
+  return 'meadow';
+}
+
+// The summits are lit from the left: snow on the faces towards the light, blue-grey on the faces away from it, and
+// bare rock lower down towards the pass.
+function summitColors([x, y]: Vec): [RGB, RGB] {
+  const lit = x < SKYLINE[SUMMITS[0]!]![0] || (x > PASS[0] && x < SKYLINE[SUMMITS[1]!]![0]);
+  if (lit) return y < 285 ? [PALETTE.snow, PALETTE.snowStreak] : [PALETTE.rockLit, PALETTE.rockLitStreak];
+  return y < 255 ? [PALETTE.snowShade, PALETTE.snowShadeStreak] : [PALETTE.rockShade, PALETTE.rockShadeStreak];
+}
 
 // Which way the slope's contours run: the way the grass gets painted.
 const contour = ([x, y]: Vec) => -0.08 + 0.2 * Math.sin(x / 260 + y / 330);
@@ -317,6 +399,23 @@ function onCanvas(points: Vec[], margin: number): Vec[] {
   const first = points.findIndex(inside);
   const last = points.findLastIndex(inside);
   return first < 0 || last - first < 8 ? points : points.slice(first, last + 1);
+}
+
+// The longest part of a line that stays clear below `edge` across the stroke's whole width: below the skyline, so the
+// mountain keeps a clean edge against the sky, or below the snow, so scree doesn't cover it. Empty if too little of
+// it does.
+function below(edge: (x: number) => number, points: Vec[], width: number, margin = 1.05): Vec[] {
+  const clear = ([x, y]: Vec) => y > Math.max(edge(x - width), edge(x), edge(x + width)) + width * margin;
+  let best: [number, number] = [0, -1];
+  let start = -1;
+  points.forEach((point, index) => {
+    if (!clear(point)) start = -1;
+    else {
+      if (start < 0) start = index;
+      if (index - start > best[1] - best[0]) best = [start, index];
+    }
+  });
+  return best[1] - best[0] >= 8 ? points.slice(best[0], best[1] + 1) : [];
 }
 
 function knife(rand: () => number, line: Vec[], width: number, color: RGB, streak: RGB, extra: Partial<Draft> = {}): Draft {
@@ -338,12 +437,14 @@ function knife(rand: () => number, line: Vec[], width: number, color: RGB, strea
 
 const middleOf = (draft: Draft) => draft.points[Math.floor(draft.points.length / 2)]!;
 
-// Which parts of the canvas some paint already covers, in 10 mm cells, so no primer is left showing.
-function coverage() {
+// Which cells of the canvas, 10 mm square, still need paint, so no primer is left showing. Only cells `wanted` count.
+function coverage(wanted: (cell: Vec) => boolean) {
   const size = 10;
   const columns = CANVAS.width / size;
   const rows = CANVAS.height / size;
   const covered = new Uint8Array(columns * rows);
+  const center = (row: number, column: number): Vec => [(column + 0.5) * size, (row + 0.5) * size];
+  for (let row = 0; row < rows; row++) for (let column = 0; column < columns; column++) if (!wanted(center(row, column))) covered[row * columns + column] = 1;
   return {
     add(draft: Draft) {
       for (let i = 0; i < draft.points.length; i = i === draft.points.length - 1 ? i + 1 : Math.min(i + 3, draft.points.length - 1)) {
@@ -357,96 +458,174 @@ function coverage() {
         }
       }
     },
-    // The first bare cell from the bottom, if there is one.
+    isBare([x, y]: Vec) {
+      return !covered[Math.floor(y / size) * columns + Math.floor(x / size)];
+    },
+    // Gives up on a cell nothing could be fitted over.
+    skip([x, y]: Vec) {
+      covered[Math.floor(y / size) * columns + Math.floor(x / size)] = 1;
+    },
+    // The first bare cell from the top, if there is one.
     bare(): Vec | null {
-      for (let row = rows - 1; row >= 0; row--) {
-        for (let column = 0; column < columns; column++) if (!covered[row * columns + column]) return [(column + 0.5) * size, (row + 0.5) * size];
+      for (let row = 0; row < rows; row++) {
+        for (let column = 0; column < columns; column++) if (!covered[row * columns + column]) return center(row, column);
       }
       return null;
     },
   };
 }
 
-function background(rand: () => number) {
-  const meadow: Draft[] = [];
+// The skyline, cut in with the knife pulled down each flank from the summit, so the top edge of the stroke is the
+// edge of the mountain.
+function ridges(rand: () => number): Draft[] {
+  const width = 34;
+  const flanks: [number, number][] = [
+    [SUMMITS[0]!, 0],
+    [SUMMITS[0]!, 11],
+    [SUMMITS[1]!, 11],
+    [SUMMITS[1]!, SKYLINE.length - 1],
+  ];
+  return flanks.flatMap(([from, to]) => {
+    const step = to > from ? 1 : -1;
+    const line: Vec[] = [];
+    for (let i = from; i !== to + step; i += step) line.push(SKYLINE[i]!);
+    // A little past the summit, so the two flanks overlap into a point.
+    line.unshift(add(line[0]!, scale(normalize(sub(line[0]!, line[1]!)), width * 0.5)));
+    const points = resample(line);
+    // Down from the skyline into the mountain by nearly the stroke's half-width.
+    const inside = points.map((point, index) => {
+      const [dx, dy] = normalize(sub(points[Math.min(points.length - 1, index + 1)]!, points[Math.max(0, index - 1)]!));
+      const normal: Vec = dx >= 0 ? [-dy, dx] : [dy, -dx];
+      return add(point, scale(normal, width * 0.92));
+    });
+    const parts = Math.max(1, Math.round(polylineLength(inside) / 240));
+    const each = Math.ceil(inside.length / parts);
+    return Array.from({ length: parts }, (_, part) => {
+      const piece = inside.slice(Math.max(0, part * each - 6), Math.min(inside.length, (part + 1) * each));
+      const [color, streak] = summitColors(middleOf({ points: piece } as Draft));
+      return knife(rand, piece, width, color, streak, { thickness: 3.8, lump: 1.4, rag: 1.2 });
+    });
+  });
+}
+
+function landscape(rand: () => number) {
+  // ----- the sky: wide strokes across, row by row from the top -----
+  const sky: Draft[] = [];
+  const skyCover = coverage(([x, y]) => y < skyline(x));
+  const skyStroke = (center: Vec) => {
+    const points = sweep(center, (rand() - 0.5) * 0.08, 380 + rand() * 160, (rand() - 0.5) * 0.15);
+    sky.push(knife(rand, rand() < 0.5 ? points : points.reverse(), 46 + rand() * 10, pick(rand, PALETTE.sky), pick(rand, PALETTE.skyStreaks), { lump: 0.5 + rand() * 0.6 }));
+    skyCover.add(sky[sky.length - 1]!);
+  };
+  for (let y = 10; y < 340; y += 62) {
+    for (let x = -60 + rand() * 80; x < 860; x += 330 + rand() * 80) {
+      const center: Vec = [x + 200, y + (rand() - 0.5) * 18];
+      if (center[1] < skyline(center[0]) + 20) skyStroke(center);
+    }
+  }
+  for (let gap = skyCover.bare(), guard = 0; gap && guard < 60; gap = skyCover.bare(), guard++) skyStroke(gap);
+
+  // ----- the mountain: summits, scree and meadows, each stroke kept below the skyline -----
+  const summit: Draft[] = [];
   const scree: Draft[] = [];
-  const cover = coverage();
+  const meadow: Draft[] = [];
+  const ground = coverage(([x, y]) => y >= skyline(x));
+  const ridge = ridges(rand);
+  ridge.forEach(ground.add);
 
   const stroke = (center: Vec) => {
-    if (isScree(center)) {
-      // Scree runs down the fall line, from the top left.
-      const angle = 0.9 + (rand() - 0.5) * 0.9 + (rand() < 0.5 ? Math.PI : 0);
-      const points = sweep(center, angle, 230 + rand() * 130, (rand() - 0.5) * 1.1);
-      scree.push(knife(rand, points, 54 + rand() * 24, pick(rand, PALETTE.greys), pick(rand, PALETTE.greyStreaks)));
-      cover.add(scree[scree.length - 1]!);
+    const area = zone(center);
+    // Further up the slope, smaller strokes.
+    const size = Math.max(0.55, perspective(center[1]));
+    let line: Vec[];
+    let width: number;
+    let colors: [RGB, RGB];
+    let into: Draft[];
+    if (area === 'summit' || area === 'sky') {
+      // Pulled down the fall line from here, away from the nearer summit, and only as wide as there is room for
+      // below the skyline.
+      const peak = SKYLINE[Math.abs(center[0] - SKYLINE[SUMMITS[0]!]![0]) < Math.abs(center[0] - SKYLINE[SUMMITS[1]!]![0]) ? SUMMITS[0]! : SUMMITS[1]!]!;
+      const angle = Math.atan2(center[1] - peak[1] + 60, center[0] - peak[0]) + (rand() - 0.5) * 0.4;
+      const span = 170 + rand() * 90;
+      const room = (center[1] - Math.max(skyline(center[0] - 40), skyline(center[0]), skyline(center[0] + 40))) / 1.1;
+      width = Math.min(44 + rand() * 16, room);
+      if (width < 12) return false;
+      line = sweep(add(center, scale([Math.cos(angle), Math.sin(angle)], span * 0.45)), angle, span, (rand() - 0.5) * 0.6);
+      colors = summitColors(center);
+      into = summit;
+    } else if (area === 'scree') {
+      // Scree lies in broad slabs across the slope, some slanting down it.
+      const across = Math.max(0.78, size);
+      const slant = rand() < 0.45;
+      const angle = (slant ? Math.sign(center[0] - PASS[0] || 1) * 0.65 + (rand() - 0.5) * 0.4 : contour(center) + (rand() - 0.5) * 0.5) + (rand() < 0.5 ? Math.PI : 0);
+      width = (60 + rand() * 26) * across;
+      line = below(summitFoot, sweep(center, angle, (250 + rand() * 130) * across, (rand() - 0.5) * 1.1), width, 0.4);
+      colors = [pick(rand, PALETTE.greys), pick(rand, PALETTE.greyStreaks)];
+      into = scree;
     } else {
       // Mostly along the contours, now and then straight down the slope.
-      const steep = rand() < 0.1;
+      const steep = center[1] > 640 && rand() < 0.14;
       const angle = (steep ? 1.4 + (rand() - 0.5) * 0.7 : contour(center) + (rand() - 0.5) * 0.4) + (rand() < 0.5 ? Math.PI : 0);
-      const points = sweep(center, angle, 300 + rand() * 180, (rand() - 0.5) * 1.1);
-      meadow.push(knife(rand, points, 66 + rand() * 30, pick(rand, PALETTE.greens), pick(rand, PALETTE.greenStreaks)));
-      cover.add(meadow[meadow.length - 1]!);
+      width = (66 + rand() * 30) * size;
+      line = below(grassLine, sweep(center, angle, (300 + rand() * 180) * size, (rand() - 0.5) * 1.1), width, 0.6);
+      colors = [pick(rand, PALETTE.greens), pick(rand, PALETTE.greenStreaks)];
+      into = meadow;
     }
+    const kept = below(skyline, line, width);
+    if (kept.length === 0) return false;
+    const draft = knife(rand, kept, width, ...colors);
+    into.push(draft);
+    ground.add(draft);
+    return true;
   };
 
   // Well spread first, then into whatever gaps are left.
   const centers: Vec[] = [];
-  for (let tries = 0; tries < 3000 && centers.length < 40; tries++) {
-    const center: Vec = [-20 + rand() * 840, -20 + rand() * 1040];
-    if (centers.every((other) => length(sub(other, center)) > 135)) centers.push(center);
+  for (let tries = 0; tries < 4000 && centers.length < 52; tries++) {
+    const center: Vec = [-20 + rand() * 840, rand() * 1040];
+    if (zone(center) === 'sky') continue;
+    const spacing = 135 * Math.max(0.55, perspective(center[1]));
+    if (centers.every((other) => length(sub(other, center)) > spacing)) centers.push(center);
   }
   centers.forEach(stroke);
-  for (let gap = cover.bare(), guard = 0; gap && guard < 200; gap = cover.bare(), guard++) stroke(gap);
+  for (let gap = ground.bare(), guard = 0; gap && guard < 240; gap = ground.bare(), guard++) {
+    // Close under the skyline, the ridge's own strokes cover what nothing else can fit into.
+    if (!stroke(gap) || ground.isBare(gap)) ground.skip(gap);
+  }
 
-  // The painter works up the slope, and down the scree from the top.
-  const lowest = (a: Draft, b: Draft) => middleOf(b)[1] - middleOf(a)[1];
-  meadow.sort(lowest);
-  scree.sort((a, b) => -lowest(a, b));
+  // Far to near, the way a landscape is painted: each stroke overlaps the ones further up the slope.
+  const highest = (a: Draft, b: Draft) => middleOf(a)[1] - middleOf(b)[1];
+  sky.sort(highest);
+  summit.sort(highest);
+  scree.sort(highest);
+  meadow.sort(highest);
 
   // Light and shade over the grass: two long sweeps, then shorter strokes between the bends.
   const accents: Draft[] = [
     knife(rand, sweep([70, 900], 1.75, 460, 0.7).reverse(), 72, PALETTE.light, PALETTE.lightStreak, { streakAmount: 0.8, thickness: 4 }),
-    knife(rand, sweep([745, 560], 1.45, 520, -0.6), 62, PALETTE.light, PALETTE.lightStreak, { streakAmount: 0.7, thickness: 3.8 }),
+    knife(rand, sweep([748, 780], 1.45, 400, -0.6), 64, PALETTE.light, PALETTE.lightStreak, { streakAmount: 0.7, thickness: 3.8 }),
   ];
   for (let i = 0; i < 5; i++) {
     let center: Vec;
-    do center = [60 + rand() * 680, 380 + rand() * 640];
-    while (isScree(center));
+    do center = [60 + rand() * 680, 520 + rand() * 480];
+    while (zone(center) !== 'meadow');
+    const size = perspective(center[1]);
     const dark = i % 3 === 2;
     accents.push(
-      knife(rand, sweep(center, contour(center) + (rand() - 0.5) * 0.5, 150 + rand() * 120, (rand() - 0.5) * 0.9), 26 + rand() * 18, dark ? PALETTE.shade : PALETTE.light, dark ? PALETTE.shadeStreak : PALETTE.lightStreak, {
+      knife(rand, sweep(center, contour(center) + (rand() - 0.5) * 0.5, (150 + rand() * 120) * size, (rand() - 0.5) * 0.9), (26 + rand() * 18) * size, dark ? PALETTE.shade : PALETTE.light, dark ? PALETTE.shadeStreak : PALETTE.lightStreak, {
         thickness: 3.4 + rand(),
         streakAmount: 0.6,
       }),
     );
   }
 
-  const rocks: Draft[] = [];
-  for (let i = 0; i < 6; i++) {
-    let center: Vec;
-    do center = [rand() * 420, rand() * 380];
-    while (!isScree(center));
-    const light = i % 2 === 0;
-    rocks.push(
-      knife(rand, sweep(center, 0.5 + rand() * 0.8, 110 + rand() * 90, (rand() - 0.5) * 0.9), 22 + rand() * 16, light ? PALETTE.greys[3]! : PALETTE.rock, light ? PALETTE.snow : PALETTE.greys[2]!, {
-        thickness: 3.6 + rand(),
-      }),
-    );
-  }
-  // Snow on the ground above the pass, thick, with heavy ridges where the knife lifted.
-  const snow: Draft[] = [
-    knife(rand, sweep([110, 60], 0.15, 300, 0.6), 66, PALETTE.snow, PALETTE.snowStreak, { thickness: 4.6, lump: 2, streakAmount: 0.6 }),
-    knife(rand, sweep([320, 18], -0.05, 240, -0.4).reverse(), 48, PALETTE.snow, PALETTE.snowStreak, { thickness: 4.4, lump: 1.8, streakAmount: 0.5 }),
-    knife(rand, sweep([36, 230], 1.25, 190, 0.7), 40, PALETTE.snow, PALETTE.snowStreak, { thickness: 4.2, lump: 1.6, streakAmount: 0.5 }),
-    knife(rand, sweep([775, 24], 2.6, 170, 0.5), 44, PALETTE.snow, PALETTE.snowStreak, { thickness: 4.2, lump: 1.5, streakAmount: 0.5 }),
-  ];
-  return { meadow: [...meadow, ...accents], scree: [...scree, ...rocks, ...snow] };
+  return { sky, summits: [...summit, ...ridge], slopes: [...scree, ...meadow, ...accents] };
 }
 
-// How far the paver carries on past the top of the canvas, so the roller behind it leaves the picture too.
-const RUN_OUT = 110;
+// How far the paver drives on over the pass, so the roller behind it goes out of sight behind the skyline too.
+const RUN_OUT = 90;
 
-// The road in one go, laid by a paver driving up from below the canvas and out over the top. Its screed leaves
+// The road in one go, laid by a paver driving in from below the canvas and up over the pass. Its screed leaves
 // straighter edges and a smoother top than a brush would, and it slows down for the bends.
 function paving(rand: () => number): Draft {
   const end = ROAD[ROAD.length - 1]!;
@@ -477,6 +656,8 @@ function paving(rand: () => number): Draft {
     width: ROAD_WIDTH,
     widths,
     timing: timing.map((value) => value / total),
+    // Just short of the skyline, so the end of the road doesn't stick up into the sky.
+    paintLength: ROAD_LENGTH - 6,
     color: PALETTE.road,
     streak: PALETTE.roadStreak,
     streakAmount: 0.45,
@@ -508,8 +689,8 @@ function wallStrokes(rand: () => number): Draft[] {
     return {
       tool: 'liner',
       points,
-      width: 1.9,
-      widths: points.map((_, i) => 1.9 * Math.sin(Math.PI * (0.1 + (0.8 * i) / Math.max(1, points.length - 1)))),
+      width: 1.9 * perspective(cy),
+      widths: points.map((_, i) => Math.max(0.8, 1.9 * perspective(cy)) * Math.sin(Math.PI * (0.1 + (0.8 * i) / Math.max(1, points.length - 1)))),
       color: PALETTE.wall,
       streak: PALETTE.wallStreak,
       streakAmount: 0.4,
@@ -527,13 +708,13 @@ function wallStrokes(rand: () => number): Draft[] {
   });
 }
 
-function sketch(rand: () => number): Draft {
-  // A hand doesn't follow a line exactly: let the pencil wander a little either side of the road.
+function sketch(rand: () => number, line: Vec[]): Draft {
+  // A hand doesn't follow a line exactly: let the pencil wander a little either side of it.
   const phases = [rand() * 6, rand() * 6, rand() * 6];
-  const points = ROAD.map((point, index) => {
+  const points = line.map((point, index) => {
     const s = index * STEP;
-    const next = ROAD[Math.min(index + 1, ROAD.length - 1)]!;
-    const previous = ROAD[Math.max(index - 1, 0)]!;
+    const next = line[Math.min(index + 1, line.length - 1)]!;
+    const previous = line[Math.max(index - 1, 0)]!;
     const tangent = normalize(sub(next, previous));
     const wobble = 1.1 * Math.sin(s * 0.013 + phases[0]!) + 0.6 * Math.sin(s * 0.041 + phases[1]!) + 0.3 * Math.sin(s * 0.11 + phases[2]!);
     return add(point, scale([-tangent[1], tangent[0]], wobble));
@@ -562,12 +743,14 @@ function sketch(rand: () => number): Draft {
 // ---------- the clock ----------
 
 const CYCLIST = onRoad([390, 748]);
-const CAR = onRoad([500, 360]);
-// Travelling uphill, which is the direction the road was drawn in.
-// How far in the view goes for each: a rider seen from above is mostly bike, two thin lines either side of a back.
-const MINIATURES: { sprite: Sprite; at: Vec; angle: number; zoom: number }[] = [
-  { sprite: 'cyclist', at: CYCLIST.at, angle: CYCLIST.angle, zoom: 6.5 },
-  { sprite: 'car', at: CAR.at, angle: CAR.angle, zoom: 3.6 },
+const CAR = onRoad([520, 470]);
+// The two on the road travel uphill, the way it was laid. Each is drawn to the scale of the slope where it is, and
+// the view goes in as far as it takes to make it out: a rider seen from above is mostly bike, two thin lines either
+// side of a back. The hotels at the top of the pass stand upright on the skyline.
+const MINIATURES: { sprite: Sprite; at: Vec; angle: number; scale: number; zoom: number }[] = [
+  { sprite: 'cyclist', at: CYCLIST.at, angle: CYCLIST.angle, scale: perspective(CYCLIST.at[1]), zoom: 6.5 },
+  { sprite: 'car', at: CAR.at, angle: CAR.angle, scale: perspective(CAR.at[1]), zoom: 4.6 },
+  { sprite: 'pass', at: [PASS[0], PASS[1] - 2], angle: 0, scale: 1, zoom: 4.2 },
 ];
 
 function schedule() {
@@ -587,8 +770,9 @@ function schedule() {
     clock += seconds;
   };
 
-  steps.push({ from: 0, title: 'Sketch', text: 'The road goes on in pencil first: two wide bends, then the hairpins stacked up the slope the way the north ramp climbs from Trafoi.' });
-  paint(sketch(rand), 3.4, 0);
+  steps.push({ from: 0, title: 'Sketch', text: 'Pencil first: the skyline, with the pass in the saddle between two summits, then the road climbing up to it the way the north ramp climbs from Trafoi.' });
+  paint(sketch(rand, resample(SKYLINE.filter(([x]) => x > -30 && x < CANVAS.width + 30))), 1.5, 0.3);
+  paint(sketch(rand, ROAD), 2.8, 0);
   change(0.8);
 
   // Like a timelapse that speeds up once the idea is clear: the first strokes go on slowly, the rest quicker.
@@ -598,29 +782,30 @@ function schedule() {
       paint(draft, (0.08 + polylineLength(draft.points) / 2300) * pace, index === drafts.length - 1 ? 0 : 0.04 * pace);
     });
 
-  const { meadow, scree } = background(rand);
-  steps.push({ from: clock - 0.4, title: 'Meadows', text: 'Green, laid on thick with a palette knife and left the way it lands, ridges and all.' });
-  knives(meadow, 1.25, 0.42);
+  const { sky, summits, slopes } = landscape(rand);
+  steps.push({ from: clock - 0.4, title: 'Sky and summits', text: 'Blue across the top, then the summits with a palette knife: snow where the light falls, blue-grey where it doesn’t, and the ridge cut in sharp against the sky.' });
+  knives(sky, 0.9, 0.5);
+  knives(summits, 0.75, 0.45);
   change(0.5);
-  steps.push({ from: clock - 0.25, title: 'Scree and snow', text: 'Grey where the grass gives out below the pass, and white above it, heaped where the knife lifts.' });
-  knives(scree, 0.8, 0.5);
+  steps.push({ from: clock - 0.25, title: 'Scree and meadows', text: 'Grey scree below the summits, then green all the way down, laid on thick and left the way the knife leaves it, each stroke smaller the further up the slope it is.' });
+  knives(slopes, 0.8, 0.35);
   change(0.9);
 
-  steps.push({ from: clock - 0.45, title: 'The road', text: 'A tiny paver lays the asphalt in one go, in over the bottom edge and slowing for every bend, with a roller behind it. Then a line of white for the walls on the outside of the bends.' });
-  paint(paving(rand), 10.5, 0);
+  steps.push({ from: clock - 0.45, title: 'The road', text: 'A tiny paver lays the asphalt in one go, in over the bottom edge, slowing for every bend and over the pass, with a roller behind it. Then a line of white for the walls on the outside of the bends.' });
+  paint(paving(rand), 9.5, 0);
   change(1.2);
   wallStrokes(rand).forEach((draft) => paint(draft, 0.17, 0.05));
   change(0.6);
 
-  steps.push({ from: clock - 0.3, title: 'Miniatures', text: 'Last, with the finest brush: a rider on the climb, and a 911 on its way up with a bike on the roof.' });
+  steps.push({ from: clock - 0.3, title: 'Miniatures', text: 'Last, with the finest brush: a rider on the climb, a 911 on its way up with a bike on the roof, and the hotels at the top of the pass.' });
   views.push({ at: clock - 0.3, view: whole });
-  MINIATURES.forEach(({ sprite, at, angle, zoom }, index) => {
+  MINIATURES.forEach(({ sprite, at, angle, scale, zoom }, index) => {
     const close: View = { x: at[0], y: at[1], zoom };
-    clock += index === 0 ? 1.4 : 1.3;
+    clock += index === 0 ? 1.3 : 1.2;
     views.push({ at: clock - 0.15, view: close });
-    strokes.push({ type: 'miniature', tool: 'detail', sprite, at, angle, seed: rand() * 100, start: clock, end: clock + 2.1 });
-    clock += 2.1;
-    views.push({ at: clock + 0.35, view: close });
+    strokes.push({ type: 'miniature', tool: 'detail', sprite, at, angle, scale, seed: rand() * 100, start: clock, end: clock + 1.8 });
+    clock += 1.8;
+    views.push({ at: clock + 0.3, view: close });
   });
   clock += 0.35;
   views.push({ at: clock + 1.9, view: whole });
@@ -710,8 +895,8 @@ function poseOn(stroke: Stroke, time: number): Omit<ToolPose, 'lift'> {
   if (stroke.type === 'miniature') {
     // The brush works over the figure from front to back, in small dabs.
     const t = progress(stroke, time);
-    const half = stroke.sprite === 'car' ? 16.5 : 10;
-    const sway = Math.sin(time * 31 + stroke.seed) * (stroke.sprite === 'car' ? 4.5 : 2.5);
+    const half = { car: 16.5, cyclist: 10, pass: 30 }[stroke.sprite] * stroke.scale;
+    const sway = Math.sin(time * 31 + stroke.seed) * { car: 4.5, cyclist: 2.5, pass: 5 }[stroke.sprite] * stroke.scale;
     const [x, y] = stroke.at;
     const forward = half * (1 - 2 * t);
     const cos = Math.cos(stroke.angle);

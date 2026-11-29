@@ -189,6 +189,8 @@ uniform float u_reveal;
 uniform float u_seed;
 // The shadow's offset, in the figure's own frame, so the light stays at the top left whichever way it faces.
 uniform vec2 u_shadow;
+// How dark the shadow is, or 0 for none.
+uniform float u_shade;
 uniform float u_heightScale;
 layout(location = 0) out vec4 o_color;
 layout(location = 1) out vec4 o_height;
@@ -209,7 +211,7 @@ void main() {
   float from = 0.5 - v_local.x * 0.5;
   float dabs = vnoise(v_local * vec2(7.0, 4.0) + u_seed);
   float shown = 1.0 - smoothstep(u_reveal - 0.1, u_reveal, from * 0.85 + dabs * 0.15);
-  vec4 color = body + vec4(0.0, 0.0, 0.0, shade * 0.55) * (1.0 - body.a);
+  vec4 color = body + vec4(0.0, 0.0, 0.0, shade * u_shade) * (1.0 - body.a);
   o_color = color * shown;
   o_height = vec4(0.25 * body.a * shown * u_heightScale, 0.0, 0.0, 0.0);
 }

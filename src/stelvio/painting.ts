@@ -255,8 +255,10 @@ export function createPainting(canvas: HTMLCanvasElement, tools: SVGSVGElement, 
       gl!.uniform3f(at('u_streak'), ...stroke.streak);
       gl!.uniform1f(at('u_streakAmount'), stroke.streakAmount);
       gl!.uniform1f(at('u_thickness'), stroke.thickness);
-      gl!.uniform1f(at('u_length'), stroke.length);
-      gl!.uniform1f(at('u_head'), stroke.length * amount);
+      // A machine drives on past the end of the paint: the stroke stops where the paint does.
+      const painted = stroke.paintLength ?? stroke.length;
+      gl!.uniform1f(at('u_length'), painted);
+      gl!.uniform1f(at('u_head'), Math.min(painted, stroke.length * amount));
       gl!.uniform1f(at('u_seed'), stroke.seed);
       gl!.uniform1f(at('u_pxPerUnit'), pxPerUnit);
       gl!.uniform1f(at('u_heightScale'), heightScale);
@@ -270,16 +272,18 @@ export function createPainting(canvas: HTMLCanvasElement, tools: SVGSVGElement, 
       // Light from the top left throws the shadow down and to the right, whichever way the figure faces.
       const cos = Math.cos(stroke.angle);
       const sin = Math.sin(stroke.angle);
-      const [sx, sy] = [0.9, 1.1];
+      const [sx, sy] = [0.9 * stroke.scale, 1.1 * stroke.scale];
+      const [hx, hy] = [sprite.half[0] * stroke.scale, sprite.half[1] * stroke.scale];
       gl!.useProgram(program);
       gl!.uniform4f(at('u_view'), ...viewUniform(view));
       gl!.uniform2f(at('u_at'), ...stroke.at);
       gl!.uniform1f(at('u_angle'), stroke.angle);
-      gl!.uniform2f(at('u_half'), ...sprite.half);
+      gl!.uniform2f(at('u_half'), hx, hy);
       gl!.uniform4f(at('u_rect'), ...sprite.rect);
       gl!.uniform1f(at('u_reveal'), amount * 1.15);
       gl!.uniform1f(at('u_seed'), stroke.seed);
-      gl!.uniform2f(at('u_shadow'), (sx * cos + sy * sin) / sprite.half[0], (-sx * sin + sy * cos) / sprite.half[1]);
+      gl!.uniform2f(at('u_shadow'), (sx * cos + sy * sin) / hx, (-sx * sin + sy * cos) / hy);
+      gl!.uniform1f(at('u_shade'), sprite.shadow ? 0.55 : 0);
       gl!.uniform1f(at('u_heightScale'), heightScale);
       gl!.activeTexture(gl!.TEXTURE0);
       gl!.bindTexture(gl!.TEXTURE_2D, atlas);

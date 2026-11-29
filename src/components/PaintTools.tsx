@@ -1,10 +1,12 @@
 import type { Ref } from 'react';
+import { MOUNTAIN_OUTLINE } from '../stelvio/composition';
 
 // The painter's tools, drawn over the canvas in its own millimetres and moved by src/stelvio/painting.ts. Each one's
 // working end is at the origin. The knife is drawn at unit size and scaled to the stroke, with the direction of the
 // stroke along +x; the pencil and the fine brush are life size and keep the angle of the hand. The paver and the
 // roller that lay the road are drawn the same way as the knife, a unit being half the road's width, and drive on the
-// canvas rather than over it, so they stop at its edge. Shapes marked data-paint take the colour of the paint.
+// canvas rather than over it, so they stop at its edge and go out of sight behind the skyline. Shapes marked
+// data-paint take the colour of the paint.
 // The augers' flights, and the treads across the paver's tracks.
 const AUGERS = Array.from({ length: 12 }, (_, i) => `M0.4 ${(-0.9 + i * 0.16).toFixed(2)} l0.12 0.07`).join(' ');
 const TREADS = Array.from({ length: 15 }, (_, i) => {
@@ -47,8 +49,9 @@ export default function PaintTools({ ref }: { ref: Ref<SVGSVGElement> }) {
           <stop offset="0.5" stopColor="#e2e5e7" />
           <stop offset="1" stopColor="#5c6166" />
         </linearGradient>
-        <clipPath id="stelvio-canvas">
-          <rect width="800" height="1000" />
+        {/* The mountain, below the skyline: the paver and the roller go out of sight over the pass. */}
+        <clipPath id="stelvio-mountain">
+          <path d={MOUNTAIN_OUTLINE} />
         </clipPath>
 
         <g id="stelvio-knife">
@@ -122,7 +125,7 @@ export default function PaintTools({ ref }: { ref: Ref<SVGSVGElement> }) {
           </g>
         </g>
       </defs>
-      <g clipPath="url(#stelvio-canvas)">
+      <g clipPath="url(#stelvio-mountain)">
         <use data-vehicle-shadow href="#stelvio-roller" filter="url(#stelvio-shadow)" style={{ display: 'none' }} />
         <use data-vehicle-shadow href="#stelvio-paver" filter="url(#stelvio-shadow)" style={{ display: 'none' }} />
         <use data-vehicle href="#stelvio-roller" style={{ display: 'none' }} />

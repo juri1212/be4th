@@ -2,7 +2,7 @@
 // height, and a lighting pass turns the height into relief. Finished strokes are kept in one pair of targets; the
 // strokes still going on are drawn over a copy of it every frame. Every stroke is a function of time, so going back
 // means painting the canvas again from blank, which takes a frame.
-import { CANVAS, DURATION, STEP, STROKES, progress, stepAt, toolAt, viewAt, type PaintStroke, type Stroke, type ToolPose, type View } from './composition';
+import { CANVAS, DURATION, STEP, compose, progress, stepAt, toolAt, viewAt, type PaintStroke, type Stroke, type ToolPose, type View } from './composition';
 import { SPRITES, drawAtlas } from './miniatures';
 import { COPY_FS, LIGHT_FS, QUAD_VS, SPRITE_FS, SPRITE_VS, STROKE_FS, STROKE_VS } from './shaders';
 
@@ -16,6 +16,7 @@ export interface PaintingEvents {
 }
 
 export interface Painting {
+  readonly seed: number;
   readonly duration: number;
   play(): void;
   pause(): void;
@@ -108,12 +109,10 @@ function strokeVertices(stroke: PaintStroke): number[] {
 
 const sameView = (a: View | null, b: View) => a !== null && a.x === b.x && a.y === b.y && a.zoom === b.zoom;
 
-// Finished strokes go into the kept targets in the order they finish.
-const ORDER = [...STROKES].sort((a, b) => a.end - b.end);
-
 const TOOL_SYMBOL: Record<ToolPose['tool'], string> = { pencil: 'pencil', knife: 'knife', paver: 'paver', liner: 'detail', detail: 'detail' };
 
-export function createPainting(canvas: HTMLCanvasElement, tools: SVGSVGElement, events: PaintingEvents): Painting {
+// Paints the painting `compose` makes from `seed`.
+export function createPainting(canvas: HTMLCanvasElement, tools: SVGSVGElement, seed: number, events: PaintingEvents): Painting {
   const gl = canvas.getContext('webgl2', { alpha: false, antialias: false, depth: false, stencil: false, powerPreference: 'high-performance' });
   if (!gl) throw new Error('WebGL 2 is not available');
   // Heights want a float target. Where there isn't one, they are scaled into 8 bits, which shows a little banding.
@@ -125,10 +124,14 @@ export function createPainting(canvas: HTMLCanvasElement, tools: SVGSVGElement, 
   const copyProgram = compile(gl, QUAD_VS, COPY_FS);
   const lightProgram = compile(gl, QUAD_VS, LIGHT_FS);
 
+  const strokes = compose(seed);
+  // Finished strokes go into the kept targets in the order they finish.
+  const order = [...strokes].sort((a, b) => a.end - b.end);
+
   // Every stroke's mesh in one buffer.
   const meshes = new Map<Stroke, Mesh>();
   const vertices: number[] = [];
-  for (const stroke of STROKES) {
+  for (const stroke of strokes) {
     if (stroke.type !== 'paint') continue;
     const data = strokeVertices(stroke);
     meshes.set(stroke, { first: vertices.length / FLOATS, count: data.length / FLOATS });
@@ -201,7 +204,7 @@ export function createPainting(canvas: HTMLCanvasElement, tools: SVGSVGElement, 
   let height = 0;
   let kept: Target | null = null;
   let working: Target | null = null;
-  // What the kept targets hold: the view they were painted for, and how many of ORDER are in them.
+  // What the kept targets hold: the view they were painted for, and how many of `order` are in them.
   let keptView: View | null = null;
   let keptCount = 0;
   let time = 0;
@@ -296,7 +299,7 @@ export function createPainting(canvas: HTMLCanvasElement, tools: SVGSVGElement, 
 
   // Brings the kept targets up to `time` for `view`, from blank if they are ahead of it or painted for another view.
   function keep(view: View) {
-    const behind = keptCount > 0 && ORDER[keptCount - 1]!.end > time;
+    const behind = keptCount > 0 && order[keptCount - 1]!.end > time;
     if (!sameView(keptView, view) || behind) {
       clear(kept!);
       keptView = view;
@@ -304,7 +307,7 @@ export function createPainting(canvas: HTMLCanvasElement, tools: SVGSVGElement, 
     }
     gl!.bindFramebuffer(gl!.FRAMEBUFFER, kept!.framebuffer);
     gl!.viewport(0, 0, width, height);
-    while (keptCount < ORDER.length && ORDER[keptCount]!.end <= time) paint(ORDER[keptCount++]!, 1, view);
+    while (keptCount < order.length && order[keptCount]!.end <= time) paint(order[keptCount++]!, 1, view);
   }
 
   function bindTargetTextures(source: Target, program: ReturnType<typeof compile>) {
@@ -320,7 +323,7 @@ export function createPainting(canvas: HTMLCanvasElement, tools: SVGSVGElement, 
     if (!kept || !working || disposed) return;
     const view = viewAt(time);
     keep(view);
-    const active = STROKES.filter((stroke) => stroke.start <= time && time < stroke.end);
+    const active = strokes.filter((stroke) => stroke.start <= time && time < stroke.end);
     let source = kept;
     if (active.length > 0) {
       gl!.bindFramebuffer(gl!.FRAMEBUFFER, working.framebuffer);
@@ -382,7 +385,7 @@ export function createPainting(canvas: HTMLCanvasElement, tools: SVGSVGElement, 
       tools.setAttribute('viewBox', `${x - halfWidth} ${y - halfHeight} ${halfWidth * 2} ${halfHeight * 2}`);
       shownView = view;
     }
-    const pose = toolAt(time);
+    const pose = toolAt(strokes, time);
     const paving = pose?.tool === 'paver';
     show(vehicles, paving);
     show([toolUse, shadowUse], pose !== null && !paving);
@@ -430,6 +433,7 @@ export function createPainting(canvas: HTMLCanvasElement, tools: SVGSVGElement, 
   resize();
 
   return {
+    seed,
     duration: DURATION,
     play() {
       if (playing) return;

@@ -98,7 +98,8 @@ function hex(color: string): RGB {
   return [((value >> 16) & 255) / 255, ((value >> 8) & 255) / 255, (value & 255) / 255];
 }
 
-// Seeded, so the painting comes out the same every time and on every device.
+// Seeded, so the motive comes out the same every time and on every device, and a painting can be painted again from
+// its seed.
 function random(seed: number) {
   let state = seed >>> 0;
   return () => {
@@ -446,14 +447,19 @@ function coverage(wanted: (cell: Vec) => boolean) {
   const center = (row: number, column: number): Vec => [(column + 0.5) * size, (row + 0.5) * size];
   for (let row = 0; row < rows; row++) for (let column = 0; column < columns; column++) if (!wanted(center(row, column))) covered[row * columns + column] = 1;
   return {
-    add(draft: Draft) {
-      for (let i = 0; i < draft.points.length; i = i === draft.points.length - 1 ? i + 1 : Math.min(i + 3, draft.points.length - 1)) {
-        const [px, py] = draft.points[i]!;
+    add({ points, widths }: Draft) {
+      // The paint starts where the knife lands and stops where it lifts, so nothing beyond either end counts.
+      const [first, second, before, last] = [points[0]!, points[1]!, points[points.length - 2]!, points[points.length - 1]!];
+      const between = (x: number, y: number) =>
+        (x - first[0]) * (second[0] - first[0]) + (y - first[1]) * (second[1] - first[1]) >= 0 && (x - last[0]) * (last[0] - before[0]) + (y - last[1]) * (last[1] - before[1]) <= 0;
+      for (let i = 0; i < points.length; i = i === points.length - 1 ? i + 1 : Math.min(i + 3, points.length - 1)) {
+        const [px, py] = points[i]!;
         // Short of the full width: the edges are torn, and a bare sliver between strokes would show.
-        const reach = draft.widths[i]! * 0.75;
+        const reach = widths[i]! * 0.75;
         for (let row = Math.max(0, Math.floor((py - reach) / size)); row <= Math.min(rows - 1, Math.floor((py + reach) / size)); row++) {
           for (let column = Math.max(0, Math.floor((px - reach) / size)); column <= Math.min(columns - 1, Math.floor((px + reach) / size)); column++) {
-            if (Math.hypot((column + 0.5) * size - px, (row + 0.5) * size - py) <= reach) covered[row * columns + column] = 1;
+            const [x, y] = center(row, column);
+            if (Math.hypot(x - px, y - py) <= reach && between(x, y)) covered[row * columns + column] = 1;
           }
         }
       }
@@ -533,8 +539,7 @@ function landscape(rand: () => number) {
   const ridge = ridges(rand);
   ridge.forEach(ground.add);
 
-  const stroke = (center: Vec) => {
-    const area = zone(center);
+  const stroke = (center: Vec, area = zone(center)) => {
     // Further up the slope, smaller strokes.
     const size = Math.max(0.55, perspective(center[1]));
     let line: Vec[];
@@ -587,10 +592,16 @@ function landscape(rand: () => number) {
     const spacing = 135 * Math.max(0.55, perspective(center[1]));
     if (centers.every((other) => length(sub(other, center)) > spacing)) centers.push(center);
   }
-  centers.forEach(stroke);
+  centers.forEach((center) => stroke(center));
+  // Just under the snow or the scree, a stroke kept clear of the edge can come out short of the gap. The zone above is
+  // allowed over the edge, the way scree spills into the grass, so one of its strokes covers it instead.
+  const above: Partial<Record<Zone, Zone>> = { meadow: 'scree', scree: 'summit' };
   for (let gap = ground.bare(), guard = 0; gap && guard < 240; gap = ground.bare(), guard++) {
+    const covers = (area: Zone) => stroke(gap, area) && !ground.isBare(gap);
+    const area = zone(gap);
+    const higher = above[area];
     // Close under the skyline, the ridge's own strokes cover what nothing else can fit into.
-    if (!stroke(gap) || ground.isBare(gap)) ground.skip(gap);
+    if (!covers(area) && !(higher && covers(higher))) ground.skip(gap);
   }
 
   // Far to near, the way a landscape is painted: each stroke overlaps the ones further up the slope.
@@ -753,17 +764,28 @@ const MINIATURES: { sprite: Sprite; at: Vec; angle: number; scale: number; zoom:
   { sprite: 'pass', at: [PASS[0], PASS[1] - 2], angle: 0, scale: 1, zoom: 4.2 },
 ];
 
+// When a part of the painting goes on.
+interface Slot {
+  start: number;
+  end: number;
+}
+
+// How long the knife takes over the sky, the summits and the slopes, in seconds. Each painting has its own number of
+// strokes, and they share this time out between them, so the clock is the same whichever painting is on the easel.
+const KNIFE_TIME = { sky: 3.7, summits: 3.5, slopes: 9.3 } as const;
+
+// The clock: the steps, where the view goes, and a slot for each part of the painting. It doesn't depend on the
+// strokes, so the page knows it before a painting is composed.
 function schedule() {
-  const rand = random(48);
-  const strokes: Stroke[] = [];
   const steps: Step[] = [];
   const views: { at: number; view: View }[] = [];
   const whole: View = { x: CANVAS.width / 2, y: CANVAS.height / 2, zoom: 1 };
   let clock = 0.9;
 
-  const paint = (draft: Draft, duration: number, gap: number) => {
-    strokes.push({ ...draft, type: 'paint', length: polylineLength(draft.points), start: clock, end: clock + duration });
+  const slot = (duration: number, gap = 0): Slot => {
+    const taken = { start: clock, end: clock + duration };
     clock += duration + gap;
+    return taken;
   };
   // A pause while one tool is put down and the next picked up.
   const change = (seconds = 0.9) => {
@@ -771,54 +793,86 @@ function schedule() {
   };
 
   steps.push({ from: 0, title: 'Sketch', text: 'Pencil first: the skyline, with the pass in the saddle between two summits, then the road climbing up to it the way the north ramp climbs from Trafoi.' });
-  paint(sketch(rand, resample(SKYLINE.filter(([x]) => x > -30 && x < CANVAS.width + 30))), 1.5, 0.3);
-  paint(sketch(rand, ROAD), 2.8, 0);
+  const sketch = { skyline: slot(1.5, 0.3), road: slot(2.8) };
   change(0.8);
 
-  // Like a timelapse that speeds up once the idea is clear: the first strokes go on slowly, the rest quicker.
-  const knives = (drafts: Draft[], from: number, to: number) =>
-    drafts.forEach((draft, index) => {
-      const pace = lerp(from, to, ease(index / Math.max(1, drafts.length - 1)));
-      paint(draft, (0.08 + polylineLength(draft.points) / 2300) * pace, index === drafts.length - 1 ? 0 : 0.04 * pace);
-    });
-
-  const { sky, summits, slopes } = landscape(rand);
   steps.push({ from: clock - 0.4, title: 'Sky and summits', text: 'Blue across the top, then the summits with a palette knife: snow where the light falls, blue-grey where it doesn’t, and the ridge cut in sharp against the sky.' });
-  knives(sky, 0.9, 0.5);
-  knives(summits, 0.75, 0.45);
+  const sky = slot(KNIFE_TIME.sky);
+  const summits = slot(KNIFE_TIME.summits);
   change(0.5);
   steps.push({ from: clock - 0.25, title: 'Scree and meadows', text: 'Grey scree below the summits, then green all the way down, laid on thick and left the way the knife leaves it, each stroke smaller the further up the slope it is.' });
-  knives(slopes, 0.8, 0.35);
+  const slopes = slot(KNIFE_TIME.slopes);
   change(0.9);
 
   steps.push({ from: clock - 0.45, title: 'The road', text: 'A tiny paver lays the asphalt in one go, in over the bottom edge, slowing for every bend and over the pass, with a roller behind it. Then a line of white for the walls on the outside of the bends.' });
-  paint(paving(rand), 9.5, 0);
+  const paving = slot(9.5);
   change(1.2);
-  wallStrokes(rand).forEach((draft) => paint(draft, 0.17, 0.05));
+  const walls = HAIRPINS.map(() => slot(0.17, 0.05));
   change(0.6);
 
   steps.push({ from: clock - 0.3, title: 'Miniatures', text: 'Last, with the finest brush: a rider on the climb, a 911 on its way up with a bike on the roof, and the hotels at the top of the pass.' });
   views.push({ at: clock - 0.3, view: whole });
-  MINIATURES.forEach(({ sprite, at, angle, scale, zoom }, index) => {
+  const miniatures = MINIATURES.map(({ at, zoom }, index) => {
     const close: View = { x: at[0], y: at[1], zoom };
     clock += index === 0 ? 1.3 : 1.2;
     views.push({ at: clock - 0.15, view: close });
-    strokes.push({ type: 'miniature', tool: 'detail', sprite, at, angle, scale, seed: rand() * 100, start: clock, end: clock + 1.8 });
-    clock += 1.8;
+    const taken = slot(1.8);
     views.push({ at: clock + 0.3, view: close });
+    return taken;
   });
   clock += 0.35;
   views.push({ at: clock + 1.9, view: whole });
   clock += 2.4;
 
-  return { strokes, steps, views, duration: clock };
+  return { steps, views, duration: clock, slots: { sketch, sky, summits, slopes, paving, walls, miniatures } };
 }
 
 const SCHEDULE = schedule();
-export const STROKES = SCHEDULE.strokes;
 export const STEPS = SCHEDULE.steps;
 export const DURATION = SCHEDULE.duration;
 const VIEWS = SCHEDULE.views;
+const SLOTS = SCHEDULE.slots;
+
+// One painting of the pass, its strokes in the order they go on. The skyline, the road, the colours and the clock are
+// the same in every painting; where each stroke goes, its size, and which of the colours on the palette it picks up
+// come from `seed`, so each one is painted a little differently, the way a painter would paint the same pass twice.
+export function compose(seed: number): Stroke[] {
+  const rand = random(seed);
+  const strokes: Stroke[] = [];
+  const paint = (draft: Draft, { start, end }: Slot) => strokes.push({ ...draft, type: 'paint', length: polylineLength(draft.points), start, end });
+
+  // Like a timelapse that speeds up once the idea is clear: the first strokes go on slowly, the rest quicker, all of
+  // them in the slot's time.
+  const knives = (drafts: Draft[], { start, end }: Slot, from: number, to: number) => {
+    const times = drafts.map((draft, index) => {
+      const pace = lerp(from, to, ease(index / Math.max(1, drafts.length - 1)));
+      return { duration: (0.08 + polylineLength(draft.points) / 2300) * pace, gap: index === drafts.length - 1 ? 0 : 0.04 * pace };
+    });
+    const fit = (end - start) / times.reduce((sum, { duration, gap }) => sum + duration + gap, 0);
+    let clock = start;
+    drafts.forEach((draft, index) => {
+      const { duration, gap } = times[index]!;
+      paint(draft, { start: clock, end: clock + duration * fit });
+      clock += (duration + gap) * fit;
+    });
+  };
+
+  paint(sketch(rand, resample(SKYLINE.filter(([x]) => x > -30 && x < CANVAS.width + 30))), SLOTS.sketch.skyline);
+  paint(sketch(rand, ROAD), SLOTS.sketch.road);
+
+  const { sky, summits, slopes } = landscape(rand);
+  knives(sky, SLOTS.sky, 0.9, 0.5);
+  knives(summits, SLOTS.summits, 0.75, 0.45);
+  knives(slopes, SLOTS.slopes, 0.8, 0.35);
+
+  paint(paving(rand), SLOTS.paving);
+  wallStrokes(rand).forEach((draft, index) => paint(draft, SLOTS.walls[index]!));
+
+  MINIATURES.forEach(({ sprite, at, angle, scale }, index) => {
+    strokes.push({ type: 'miniature', tool: 'detail', sprite, at, angle, scale, seed: rand() * 100, ...SLOTS.miniatures[index]! });
+  });
+  return strokes;
+}
 
 export const stepAt = (time: number) => Math.max(0, STEPS.findLastIndex((step) => time >= step.from));
 
@@ -957,15 +1011,15 @@ function travel(a: Omit<ToolPose, 'lift'>, b: Omit<ToolPose, 'lift'>, t: number)
   };
 }
 
-const BY_START = [...STROKES].sort((a, b) => a.start - b.start);
 // Seconds the hand takes to come in at the start and to leave at the end.
 const ENTER = 0.7;
 
-export function toolAt(time: number): ToolPose | null {
-  const index = BY_START.findLastIndex((stroke) => stroke.start <= time);
-  const current = BY_START[index];
+// Where the tool is at `time`, over a painting's strokes in the order they go on, the way `compose` returns them.
+export function toolAt(strokes: Stroke[], time: number): ToolPose | null {
+  const index = strokes.findLastIndex((stroke) => stroke.start <= time);
+  const current = strokes[index];
   if (current && time < current.end) return { ...poseOn(current, time), lift: 0 };
-  const next = BY_START[index + 1];
+  const next = strokes[index + 1];
   if (!current) {
     if (!next || time < next.start - ENTER) return null;
     const landing = poseOn(next, next.start);

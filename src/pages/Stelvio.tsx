@@ -49,7 +49,10 @@ export default function Stelvio() {
     import('../stelvio/painting')
       .then(({ createPainting }) => {
         if (cancelled) return;
-        created = createPainting(canvas, tools.current!, {
+        const params = new URLSearchParams(window.location.search);
+        // Each visit gets its own painting of the pass. ?seed=48 paints painting 48, the same every time.
+        const seed = Number.parseInt(params.get('seed') ?? '', 10);
+        created = createPainting(canvas, tools.current!, Number.isNaN(seed) ? Math.floor(Math.random() * 100_000) : seed, {
           onTime: (now, current) => {
             setTime(now);
             setStep(current);
@@ -60,7 +63,7 @@ export default function Stelvio() {
         setStatus('ready');
         if (import.meta.env.DEV) Object.assign(window, { __painting: created });
         // ?t=12 opens on that second, paused. Visitors who ask for less motion get the finished painting.
-        const start = Number(new URLSearchParams(window.location.search).get('t'));
+        const start = Number(params.get('t'));
         if (start > 0) created.seek(start);
         else if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) created.seek(DURATION);
         else created.play();

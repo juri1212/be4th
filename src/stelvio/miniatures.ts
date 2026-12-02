@@ -1,10 +1,14 @@
-// The tiny figures, drawn once into an atlas in millimetres on the canvas. The two on the road are seen from above,
-// facing +x, and drawn well over the road's scale so they can still be made out at the size of the painting. The
-// hotels at the top of the pass are seen from the front, standing on the skyline.
-import type { Sprite } from './composition';
+// The tiny figures, drawn once into an atlas in millimetres on the canvas, and well over the road's scale so they can
+// still be made out at the size of the painting. The rider is seen from above, facing +x. The 911 is seen from the
+// side, facing +x, so the bike on its roof stands up the way it does on the real car. The hotels at the top of the
+// pass are seen from the front, standing on the skyline.
+import { CAR_STANDS, type Sprite } from './composition';
+import { RACK_911, SIDE_911 } from './side911';
 
 // Pixels per millimetre in the atlas: enough to stay sharp when the view is zoomed in on them.
 const SCALE = 12;
+// Millimetres on the canvas to the 911's metre, at the bottom of the canvas.
+const CAR_SIZE = 10;
 
 export interface SpriteFrame {
   // Half the size of the figure's square on the canvas, along and across its direction of travel.
@@ -17,11 +21,12 @@ export interface SpriteFrame {
 
 // Each figure's square on the canvas, where it sits in the atlas, and how much it is enlarged from its drawing.
 const LAYOUT: Record<Sprite, { half: readonly [number, number]; x: number; y: number; size: number; shadow: boolean }> = {
-  car: { half: [21, 11], x: 0, y: 0, size: 1.5, shadow: true },
-  cyclist: { half: [13, 8], x: 512, y: 0, size: 2, shadow: true },
-  pass: { half: [36, 16], x: 0, y: 272, size: 1, shadow: false },
+  // Standing up off the canvas, the 911 carries its own shadow, on the ground under it.
+  car: { half: [26, 11.3], x: 0, y: 0, size: CAR_SIZE, shadow: false },
+  cyclist: { half: [13, 8], x: 640, y: 0, size: 2, shadow: true },
+  pass: { half: [36, 16], x: 0, y: 288, size: 1, shadow: false },
 };
-const ATLAS = { width: 864, height: 656 };
+const ATLAS = { width: 960, height: 672 };
 
 function frame(sprite: Sprite): SpriteFrame {
   const { half, x, y, shadow } = LAYOUT[sprite];
@@ -66,73 +71,167 @@ function ellipse(context: CanvasRenderingContext2D, x: number, y: number, rx: nu
   context.fill();
 }
 
-// A 911 of the 992 generation in Oak Green Metallic, with a glass roof and the gravel bike on its rack.
-function car(context: CanvasRenderingContext2D) {
-  const body = mirrored([
-    [11, 0.3],
-    [10.85, 2],
-    [10.3, 3.45],
-    [9.3, 4.25],
-    [7.6, 4.5],
-    [5.6, 4.38],
-    [3.8, 4.15],
-    [0.8, 4.12],
-    [-2.6, 4.3],
-    [-5.2, 4.68],
-    [-8.1, 4.62],
-    [-9.9, 4.2],
-    [-10.75, 3.2],
-    [-11, 1.6],
-    [-11, 0.3],
-  ]);
-  const paint = context.createLinearGradient(0, -4.7, 0, 4.7);
-  paint.addColorStop(0, '#163a29');
-  paint.addColorStop(0.3, '#2f6a4b');
-  paint.addColorStop(0.5, '#3f7d5b');
-  paint.addColorStop(0.7, '#2a6044');
-  paint.addColorStop(1, '#123224');
-  smooth(context, body);
-  context.fillStyle = paint;
-  context.fill();
-  context.lineWidth = 0.22;
-  context.strokeStyle = '#0d2219';
+function ring(context: CanvasRenderingContext2D, [x, y]: Point, radius: number, width: number, color: string) {
+  context.beginPath();
+  context.arc(x, y, radius, 0, Math.PI * 2);
+  context.lineWidth = width;
+  context.strokeStyle = color;
   context.stroke();
+}
 
-  // Light across the tops of the front wings and the rear haunches.
-  for (const side of [-1, 1]) {
-    ellipse(context, 7.2, side * 3.1, 2.6, 0.75, 'rgb(140 196 164 / 0.35)');
-    ellipse(context, -6.4, side * 3.4, 3, 0.8, 'rgb(140 196 164 / 0.3)');
-    // Headlights, and the door mirrors.
-    ellipse(context, 9.05, side * 3.15, 0.95, 0.72, '#22302b');
-    ellipse(context, 9.1, side * 3.12, 0.72, 0.52, '#dfe8ea');
-    ellipse(context, 2.3, side * 4.75, 0.6, 0.38, '#24563c');
+// ---------- the 911 ----------
+
+// The 911 is drawn in metres, x forward and y down, from the ground under the middle of the car. The car itself is
+// traced from the garage's model (side911.ts); the bike and the rack are drawn here, where the garage fits them.
+const { fork: FORK, lean: LEAN, pitch: PITCH, cradle: CRADLE, out: OFF_WINDOW } = RACK_911;
+
+// What each traced part of the car is painted in, in the order they go on. The whole silhouette goes first, so the
+// hairline gaps between the parts come out dark, like ink.
+const SIDE_COLORS: [keyof typeof SIDE_911, string][] = [
+  ['silhouette', '#0a0c0b'],
+  ['tyre', '#141415'],
+  ['wheel', '#262628'],
+  ['wheelLight', '#4c4c48'],
+  ['disc', '#5c5e61'],
+  ['caliper', '#0e0e0f'],
+  // Oak Green Metallic Neo: almost black where the body turns under, lighting up green where it turns to the sky.
+  ['paint', '#143a28'],
+  ['paintDark', '#0a2016'],
+  ['paintLight', '#25583e'],
+  ['paintShine', '#4f8c69'],
+  ['trim', '#0e0f10'],
+  ['chrome', '#b8bcc0'],
+  ['glass', '#0c1316'],
+  ['glassLight', '#2c4049'],
+  ['headlight', '#d3dfe4'],
+  ['red', '#b0141e'],
+];
+
+// A tube of the frame in Rotten Candy: darker on the side away from the light, lighter along the side towards it.
+function tube(context: CanvasRenderingContext2D, a: Point, b: Point, width: number) {
+  const size = Math.hypot(b[0] - a[0], b[1] - a[1]);
+  let [nx, ny] = [-(b[1] - a[1]) / size, (b[0] - a[0]) / size];
+  // The light is at the top left.
+  if (nx * -0.5 + ny * -0.85 < 0) [nx, ny] = [-nx, -ny];
+  const shifted = (k: number): Point[] => [
+    [a[0] + nx * width * k, a[1] + ny * width * k],
+    [b[0] + nx * width * k, b[1] + ny * width * k],
+  ];
+  line(context, [a, b], width, '#b06d74');
+  line(context, shifted(0.14), width * 0.7, '#dc9a9c');
+  line(context, shifted(0.3), width * 0.18, '#f6d2cd');
+}
+
+// The Rose Backroad, from its right side, front wheel off. Its own geometry, in metres from the ground under the bottom
+// bracket, placed with the front axle in the fork mount.
+function bike(context: CanvasRenderingContext2D) {
+  context.save();
+  context.translate(...FORK);
+  context.rotate(PITCH);
+  const at = (z: number, y: number): Point => [z - 0.613, 0.351 - y];
+  const rear = at(-0.413, 0.351);
+  const crank = at(0, 0.276);
+  // The rear wheel: tyre, rim and spokes, with the cassette on this side and the brake disc behind it.
+  ring(context, rear, 0.331, 0.04, '#1f1e1c');
+  ring(context, rear, 0.298, 0.026, '#0e0e0f');
+  for (let i = 0; i < 12; i++) {
+    const angle = (i * Math.PI) / 6 + 0.1;
+    line(context, [[rear[0] + Math.cos(angle) * 0.03, rear[1] + Math.sin(angle) * 0.03], [rear[0] + Math.cos(angle) * 0.287, rear[1] + Math.sin(angle) * 0.287]], 0.006, 'rgb(175 178 182 / 0.6)');
   }
+  ellipse(context, ...rear, 0.052, 0.052, '#6c6e72');
+  ellipse(context, ...rear, 0.024, 0.024, '#2a2b2e');
 
-  // Windscreen, glass roof and rear window, dark with a cool reflection.
-  const glass = context.createLinearGradient(4, -3, -7, 3);
-  glass.addColorStop(0, '#2a3b42');
-  glass.addColorStop(0.45, '#10181b');
-  glass.addColorStop(1, '#1b272c');
-  smooth(context, mirrored([[3.95, 0.3], [3.85, 3.4], [1.0, 3.12], [-3.5, 3.1], [-6.9, 2.45], [-7.15, 0.3]]));
-  context.fillStyle = glass;
+  // The tubes a little heavier than the real ones, so the frame still shows at the size of the painting.
+  tube(context, crank, at(-0.4, 0.351), 0.038);
+  tube(context, at(-0.125, 0.69), at(-0.4, 0.36), 0.032);
+  tube(context, crank, at(-0.145, 0.77), 0.055);
+  tube(context, at(0.015, 0.29), at(0.43, 0.725), 0.072);
+  tube(context, at(-0.14, 0.765), at(0.405, 0.84), 0.055);
+  tube(context, at(0.444, 0.705), at(0.4, 0.86), 0.068);
+  tube(context, at(0.444, 0.71), at(0.53, 0.53), 0.056);
+  tube(context, at(0.53, 0.53), at(0.61, 0.36), 0.04);
+
+  // Seatpost and saddle; spacers, stem and the flared drop bar, seen end on, with a hood on top.
+  line(context, [at(-0.145, 0.77), at(-0.199, 0.947)], 0.028, '#141416');
+  smooth(context, [at(-0.335, 0.988), at(-0.2, 0.99), at(-0.065, 0.968), at(-0.055, 0.952), at(-0.2, 0.948), at(-0.33, 0.958)]);
+  context.fillStyle = '#151516';
   context.fill();
-  // The roof's frame between the panes.
-  line(context, [[1.05, -3.1], [1.05, 3.1]], 0.32, '#2f6a4b');
-  line(context, [[-3.55, -3.05], [-3.55, 3.05]], 0.32, '#2f6a4b');
-  line(context, [[3.3, -2.6], [2.1, 1.2]], 0.35, 'rgb(190 215 225 / 0.45)');
+  line(context, [at(-0.3, 0.986), at(-0.12, 0.982)], 0.008, '#3a3a3d');
+  line(context, [at(0.4, 0.85), at(0.389, 0.885)], 0.04, '#141416');
+  line(context, [at(0.388, 0.878), at(0.49, 0.89)], 0.036, '#141416');
+  line(context, [at(0.49, 0.888), at(0.565, 0.888), at(0.602, 0.858), at(0.604, 0.81), at(0.572, 0.778)], 0.03, '#121214');
+  line(context, [at(0.55, 0.895), at(0.596, 0.912)], 0.032, '#121214');
+  // The drivetrain on this side: chain, rear derailleur, chainring, and the crank with its pedal.
+  line(context, [at(0, 0.366), at(-0.413, 0.401)], 0.008, '#2b2b2e');
+  line(context, [at(0, 0.186), at(-0.39, 0.25), at(-0.4, 0.29)], 0.008, '#2b2b2e');
+  line(context, [at(-0.41, 0.33), at(-0.4, 0.25)], 0.03, '#141416');
+  ring(context, crank, 0.082, 0.02, '#1a1a1c');
+  ellipse(context, ...crank, 0.032, 0.032, '#1a1a1c');
+  line(context, [crank, at(0.11, 0.145)], 0.024, '#1a1a1c');
+  line(context, [at(0.08, 0.14), at(0.145, 0.15)], 0.02, '#0f0f10');
+  context.restore();
+}
 
-  // The engine lid's grille and the light bar across the tail.
-  for (let i = 0; i < 6; i++) line(context, [[-7.7 - i * 0.32, -1.7], [-7.7 - i * 0.32, 1.7]], 0.12, '#0f261b');
-  line(context, [[-10.82, -3.3], [-10.95, 0], [-10.82, 3.3]], 0.28, '#b0161f');
+// The rack: a white board on cups on the roof with the fork mount on it, and a cup and cradle on the rear window
+// under the rear tyre. The mount goes on after the bike, over the ends of the fork.
+function rack(context: CanvasRenderingContext2D, mount: boolean) {
+  // The board leans with the roof, which falls away towards the tail here.
+  context.save();
+  context.translate(...FORK);
+  context.rotate(-LEAN);
+  if (mount) {
+    line(context, [[-0.08, 0.025], [0.03, 0.025]], 0.06, '#151517');
+    ellipse(context, 0, 0, 0.013, 0.013, '#b6b9bd');
+    line(context, [[-0.01, -0.005], [-0.11, -0.03]], 0.016, '#c8202a');
+  } else {
+    smooth(context, [[-0.09, 0.133], [0.09, 0.133], [0.06, 0.105], [-0.06, 0.105]]);
+    context.fillStyle = '#0e0e0f';
+    context.fill();
+    line(context, [[0, 0.11], [0, 0.085]], 0.05, '#151517');
+    line(context, [[-0.125, 0.07], [0.125, 0.07]], 0.03, '#eceae5');
+    line(context, [[-0.12, 0.083], [0.12, 0.083]], 0.006, '#b9b6ae');
+  }
+  context.restore();
+  if (mount) return;
+  // The cup on the window, and the cradle up from it to the tyre.
+  const [ox, oy] = OFF_WINDOW;
+  line(context, [[CRADLE[0] + oy * 0.05, CRADLE[1] - ox * 0.05], [CRADLE[0] - oy * 0.05, CRADLE[1] + ox * 0.05]], 0.02, '#0e0e0f');
+  line(context, [CRADLE, [CRADLE[0] + ox * 0.064, CRADLE[1] + oy * 0.064]], 0.06, '#151517');
+}
 
-  // The rack's board, and the bike on it: forks on the mount, front wheel off, rear wheel strapped on the tail.
-  line(context, [[1.6, -0.15], [-3.2, -0.15]], 1.1, '#26272a');
-  line(context, [[-2.4, -0.15], [-6, -0.15]], 0.5, '#111112');
-  line(context, [[1.25, -0.15], [-2.1, -0.15]], 0.42, '#dc9a9c');
-  line(context, [[-2.1, -0.15], [-4.2, -0.5]], 0.2, '#dc9a9c');
-  line(context, [[-2.1, -0.15], [-4.2, 0.2]], 0.2, '#dc9a9c');
-  ellipse(context, -2.35, -0.15, 0.7, 0.3, '#18181a');
-  line(context, [[1.5, -1.15], [1.6, -0.15], [1.5, 0.85]], 0.3, '#1c1c1e');
+// The 911 from the garage: a 992 in Oak Green Metallic Neo, seen from its right side, with the Rose Backroad on the
+// roof the way it rides in the photos: the fork on the mount, the front wheel off, and the rear wheel on the rear
+// window.
+function car(context: CanvasRenderingContext2D) {
+  // The middle of the figure's square is CAR_STANDS above the ground, leaving room above the car for the bike.
+  context.translate(0, CAR_STANDS / CAR_SIZE);
+
+  // Its shadow on the ground, falling a little forward of it: the sun is high, and on the left.
+  context.save();
+  context.translate(0.2, 0);
+  context.scale(1, 0.05);
+  const shadow = context.createRadialGradient(0, 0, 0, 0, 0, 2.35);
+  shadow.addColorStop(0, 'rgb(12 16 14 / 0.6)');
+  shadow.addColorStop(0.75, 'rgb(12 16 14 / 0.45)');
+  shadow.addColorStop(1, 'rgb(12 16 14 / 0)');
+  context.fillStyle = shadow;
+  context.beginPath();
+  context.arc(0, 0, 2.35, 0, Math.PI * 2);
+  context.fill();
+  context.restore();
+
+  // The traced paths are in millimetres.
+  context.save();
+  context.scale(0.001, 0.001);
+  for (const [part, color] of SIDE_COLORS) {
+    context.fillStyle = color;
+    context.fill(new Path2D(SIDE_911[part]));
+  }
+  context.restore();
+
+  rack(context, false);
+  bike(context);
+  rack(context, true);
 }
 
 // Someone on the climb on a white bike, in a red jersey, white helmet and white shoes, which is what stays

@@ -195,9 +195,11 @@ uniform float u_heightScale;
 layout(location = 0) out vec4 o_color;
 layout(location = 1) out vec4 o_height;
 
+// Sampled everywhere and masked afterwards: sampling only inside the figure's square leaves the pixels on its edge
+// without the neighbours that choose the mipmap level, and they pick up a speck of the whole atlas.
 vec4 figure(vec2 local) {
-  if (abs(local.x) > 1.0 || abs(local.y) > 1.0) return vec4(0.0);
-  return texture(u_atlas, mix(u_rect.xy, u_rect.zw, local * 0.5 + 0.5));
+  vec2 inside = step(abs(local), vec2(1.0));
+  return texture(u_atlas, mix(u_rect.xy, u_rect.zw, clamp(local, -1.0, 1.0) * 0.5 + 0.5)) * inside.x * inside.y;
 }
 
 void main() {

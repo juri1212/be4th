@@ -340,6 +340,15 @@
   color: var(--faint);
 }
 
+.stelvio__credit a {
+  color: var(--muted);
+  text-underline-offset: 3px;
+}
+
+.stelvio__credit a:hover {
+  color: var(--text);
+}
+
 /* ========== SMALLER SCREENS ========== */
 
 /* Stacked: headline, the painting at the width of the page, then the steps. */

@@ -45,6 +45,11 @@ export interface PaintStroke {
 
 export type Sprite = 'car' | 'cyclist' | 'pass';
 
+// The 911 is seen from the side, so it stands on the ground rather than lying on it: the middle of its figure, where
+// `at` puts it, is this far above where its wheels touch, in millimetres at the bottom of the canvas. The drawing in
+// miniatures.ts leaves the room for it.
+export const CAR_STANDS = 9.9;
+
 // The tiny figures, painted last with a fine brush, like the ones in Werner Bronkhorst's paintings.
 export interface Miniature {
   type: 'miniature';
@@ -295,7 +300,7 @@ export const ROAD = buildRoad();
 export const roadWidth = (y: number) => ROAD_WIDTH * perspective(y);
 export const ROAD_LENGTH = polylineLength(ROAD);
 
-// The point on the road nearest to `target`, and its direction of travel uphill.
+// The point on the road nearest to `target`, its direction of travel uphill, and how far up the road it is.
 function onRoad(target: Vec) {
   let best = 0;
   let bestDistance = Infinity;
@@ -306,7 +311,7 @@ function onRoad(target: Vec) {
       best = index;
     }
   });
-  return along(ROAD, best * STEP);
+  return { ...along(ROAD, best * STEP), distance: best * STEP };
 }
 
 // ---------- the strokes ----------
@@ -335,6 +340,8 @@ const PALETTE = {
   roadStreak: hex('#3b3a39'),
   wall: hex('#e6e3da'),
   wallStreak: hex('#c9c5bb'),
+  gravel: hex('#99948b'),
+  gravelStreak: hex('#b8b3a9'),
 } as const;
 
 const pick = <T>(rand: () => number, items: readonly T[]) => items[Math.floor(rand() * items.length)]!;
@@ -719,6 +726,31 @@ function wallStrokes(rand: () => number): Draft[] {
   });
 }
 
+// Where the 911 has pulled over: a lay-by on the near side of the first long straight, behind the rider, with the
+// car's wheels towards the outer edge of the gravel.
+const PULL_OVER = onRoad([262, 757]);
+const LAY_BY_WIDTH = 7 * perspective(PULL_OVER.at[1]);
+// Square to the road, towards the bottom of the canvas: the side of it nearer the viewer.
+const nearSide = (angle: number): Vec => [-Math.sin(angle), Math.cos(angle)];
+const NEAR_SIDE = nearSide(PULL_OVER.angle);
+const besideRoad = (distance: number, offset: number) => {
+  const { at, angle } = along(ROAD, distance);
+  return add(at, scale(nearSide(angle), roadWidth(at[1]) + offset));
+};
+const PARKED = besideRoad(PULL_OVER.distance, LAY_BY_WIDTH * 0.95);
+
+// The lay-by in gravel, a short knife stroke along the edge of the road. It widens out of the verge and narrows back
+// into it, so its inner edge keeps to the road all the way.
+function layBy(rand: () => number): Draft {
+  const count = Math.round((96 * perspective(PULL_OVER.at[1])) / STEP);
+  const widths = Array.from({ length: count }, (_, i) => {
+    const t = i / (count - 1);
+    return LAY_BY_WIDTH * (0.15 + 0.85 * ease(clamp01(t / 0.32)) * ease(clamp01((1 - t) / 0.32)));
+  });
+  const points = widths.map((width, i) => besideRoad(PULL_OVER.distance + (i - count / 2) * STEP, width * 0.45));
+  return knife(rand, points, LAY_BY_WIDTH, PALETTE.gravel, PALETTE.gravelStreak, { widths, streakAmount: 0.55, thickness: 2.3, lump: 0.3, lip: 0.25, rag: 0.5, grain: 0.08 });
+}
+
 function sketch(rand: () => number, line: Vec[]): Draft {
   // A hand doesn't follow a line exactly: let the pencil wander a little either side of it.
   const phases = [rand() * 6, rand() * 6, rand() * 6];
@@ -754,13 +786,16 @@ function sketch(rand: () => number, line: Vec[]): Draft {
 // ---------- the clock ----------
 
 const CYCLIST = onRoad([390, 748]);
-const CAR = onRoad([520, 470]);
-// The two on the road travel uphill, the way it was laid. Each is drawn to the scale of the slope where it is, and
-// the view goes in as far as it takes to make it out: a rider seen from above is mostly bike, two thin lines either
-// side of a back. The hotels at the top of the pass stand upright on the skyline.
+// The 911 stands in the lay-by, its wheels on the gravel, facing up the road.
+const CAR_SCALE = perspective(PARKED[1]);
+const CAR = add(PARKED, scale(NEAR_SIDE, -CAR_STANDS * CAR_SCALE));
+// Each figure is drawn to the scale of the slope where it is, and the view goes in as far as it takes to make it
+// out. The rider travels uphill, seen from above, mostly bike: two thin lines either side of a back. The 911 is seen
+// from the side, so the bike on its roof stands up, and the hotels at the top of the pass stand upright on the
+// skyline.
 const MINIATURES: { sprite: Sprite; at: Vec; angle: number; scale: number; zoom: number }[] = [
   { sprite: 'cyclist', at: CYCLIST.at, angle: CYCLIST.angle, scale: perspective(CYCLIST.at[1]), zoom: 6.5 },
-  { sprite: 'car', at: CAR.at, angle: CAR.angle, scale: perspective(CAR.at[1]), zoom: 4.6 },
+  { sprite: 'car', at: CAR, angle: PULL_OVER.angle, scale: CAR_SCALE, zoom: 8 },
   { sprite: 'pass', at: [PASS[0], PASS[1] - 2], angle: 0, scale: 1, zoom: 4.2 },
 ];
 
@@ -804,13 +839,19 @@ function schedule() {
   const slopes = slot(KNIFE_TIME.slopes);
   change(0.9);
 
-  steps.push({ from: clock - 0.45, title: 'The road', text: 'A tiny paver lays the asphalt in one go, in over the bottom edge, slowing for every bend and over the pass, with a roller behind it. Then a line of white for the walls on the outside of the bends.' });
+  steps.push({
+    from: clock - 0.45,
+    title: 'The road',
+    text: 'A tiny paver lays the asphalt in one go, in over the bottom edge, slowing for every bend and over the pass, with a roller behind it. Then a line of white for the walls on the outside of the bends, and gravel for a lay-by.',
+  });
   const paving = slot(9.5);
   change(1.2);
   const walls = HAIRPINS.map(() => slot(0.17, 0.05));
+  change(0.5);
+  const gravel = slot(0.5);
   change(0.6);
 
-  steps.push({ from: clock - 0.3, title: 'Miniatures', text: 'Last, with the finest brush: a rider on the climb, a 911 on its way up with a bike on the roof, and the hotels at the top of the pass.' });
+  steps.push({ from: clock - 0.3, title: 'Miniatures', text: 'Last, with the finest brush: a rider on the climb, a green 911 pulled over in the lay-by with a pink gravel bike on its roof, and the hotels at the top of the pass.' });
   views.push({ at: clock - 0.3, view: whole });
   const miniatures = MINIATURES.map(({ at, zoom }, index) => {
     const close: View = { x: at[0], y: at[1], zoom };
@@ -824,7 +865,7 @@ function schedule() {
   views.push({ at: clock + 1.9, view: whole });
   clock += 2.4;
 
-  return { steps, views, duration: clock, slots: { sketch, sky, summits, slopes, paving, walls, miniatures } };
+  return { steps, views, duration: clock, slots: { sketch, sky, summits, slopes, paving, walls, gravel, miniatures } };
 }
 
 const SCHEDULE = schedule();
@@ -867,6 +908,7 @@ export function compose(seed: number): Stroke[] {
 
   paint(paving(rand), SLOTS.paving);
   wallStrokes(rand).forEach((draft, index) => paint(draft, SLOTS.walls[index]!));
+  paint(layBy(rand), SLOTS.gravel);
 
   MINIATURES.forEach(({ sprite, at, angle, scale }, index) => {
     strokes.push({ type: 'miniature', tool: 'detail', sprite, at, angle, scale, seed: rand() * 100, ...SLOTS.miniatures[index]! });
@@ -949,8 +991,8 @@ function poseOn(stroke: Stroke, time: number): Omit<ToolPose, 'lift'> {
   if (stroke.type === 'miniature') {
     // The brush works over the figure from front to back, in small dabs.
     const t = progress(stroke, time);
-    const half = { car: 16.5, cyclist: 10, pass: 30 }[stroke.sprite] * stroke.scale;
-    const sway = Math.sin(time * 31 + stroke.seed) * { car: 4.5, cyclist: 2.5, pass: 5 }[stroke.sprite] * stroke.scale;
+    const half = { car: 22, cyclist: 10, pass: 30 }[stroke.sprite] * stroke.scale;
+    const sway = Math.sin(time * 31 + stroke.seed) * { car: 5, cyclist: 2.5, pass: 5 }[stroke.sprite] * stroke.scale;
     const [x, y] = stroke.at;
     const forward = half * (1 - 2 * t);
     const cos = Math.cos(stroke.angle);

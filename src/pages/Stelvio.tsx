@@ -100,7 +100,7 @@ export default function Stelvio() {
                     className="painting__gl"
                     ref={host}
                     role="img"
-                    aria-label="A mountain pass in thick paint: two snowy summits against a blue sky, grey scree and green meadows below them, and a charcoal road climbing in hairpin bends to the hotels in the saddle, with a cyclist and a green 911 on it."
+                    aria-label="A mountain pass in thick paint: two snowy summits against a blue sky, grey scree and green meadows below them, and a charcoal road climbing in hairpin bends to the hotels in the saddle, with a cyclist on it and a green 911 pulled over in a lay-by, a pink bike on its roof."
                   />
                   {status === 'loading' && <p className="painting__status">Priming the canvas…</p>}
                   {status === 'failed' && <p className="painting__status">The painting needs WebGL 2, which this browser has switched off or doesn’t support.</p>}
@@ -171,7 +171,9 @@ export default function Stelvio() {
 
         <p className="stelvio__credit">
           Nothing here is a photograph or a video. Every stroke is drawn as it happens in WebGL, with a colour and a height in millimetres, and the light and shadow
-          come from the height. The style is borrowed from Werner Bronkhorst’s paintings; the strokes and the composition are made for this page.
+          come from the height. The style is borrowed from Werner Bronkhorst’s paintings; the strokes and the composition are made for this page. The 911 is traced from
+          the garage’s model, adapted from <a href="https://sketchfab.com/3d-models/porsche-911-992-dd10a7e346a645af8ba80be48b604854">Porsche 911 992</a> by Márcio
+          Meireles, licensed <a href="https://creativecommons.org/licenses/by-nc/4.0/">CC BY-NC 4.0</a>.
         </p>
       </article>
     </PageLayout>

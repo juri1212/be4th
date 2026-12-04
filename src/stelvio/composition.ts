@@ -1,0 +1,1214 @@
+// The painting as a list of strokes in the order they go on, each with its moment on the clock, so the painting can
+// be scrubbed as well as played. Units are millimetres on an 80 × 100 cm canvas, with y pointing down.
+
+export const CANVAS = { width: 800, height: 1000 } as const;
+
+export type Vec = readonly [number, number];
+export type RGB = readonly [number, number, number];
+export type Tool = 'pencil' | 'knife' | 'paver' | 'liner' | 'detail';
+
+export interface PaintStroke {
+  type: 'paint';
+  tool: Tool;
+  // The centreline, STEP apart, from where the tool lands to where it lifts.
+  points: Vec[];
+  length: number;
+  // Half the stroke's width at its widest, and at each point.
+  width: number;
+  widths: number[];
+  color: RGB;
+  // A second colour dragged along in bands, the way a knife picks up what's next to it on the palette.
+  streak: RGB;
+  streakAmount: number;
+  // How thick the paint is, in millimetres.
+  thickness: number;
+  // How torn the edges are, the ridges at the sides, how much of the paint beneath is scraped away, and the grooves.
+  rag: number;
+  lip: number;
+  cover: number;
+  grain: number;
+  // The paint heaped where the tool lifts, how much the stroke runs dry towards its end, and how far the middle of
+  // the front leads.
+  lump: number;
+  dry: number;
+  front: number;
+  // Graphite rather than paint: no relief, just a grey line.
+  pencil: boolean;
+  // For a machine rather than a hand: when it reaches each point, as a share of the stroke's time.
+  timing?: number[];
+  // How far along the line there is paint, where a machine drives on past the end of it.
+  paintLength?: number;
+  // A stone wall's face, seen from in front, laid in stones this many millimetres high. Its width hangs straight down
+  // the canvas rather than square to the line, and it is thickest along the top, under the road.
+  stones?: number;
+  // A parapet laid in blocks this many millimetres long, every other one whitewashed and the rest in the streak's
+  // colour.
+  blocks?: number;
+  seed: number;
+  start: number;
+  end: number;
+}
+
+export type Sprite = 'car' | 'cyclist' | 'pass';
+
+// The 911 is seen from the side, so it stands on the ground rather than lying on it: the middle of its figure, where
+// `at` puts it, is this far above where its wheels touch, in millimetres at the bottom of the canvas. The drawing in
+// miniatures.ts leaves the room for it.
+export const CAR_STANDS = 9.9;
+
+// The tiny figures, painted last with a fine brush, like the ones in Werner Bronkhorst's paintings.
+export interface Miniature {
+  type: 'miniature';
+  tool: 'detail';
+  sprite: Sprite;
+  at: Vec;
+  // Direction of travel, in radians.
+  angle: number;
+  // How large it is drawn: smaller further up the slope.
+  scale: number;
+  seed: number;
+  start: number;
+  end: number;
+}
+
+export type Stroke = PaintStroke | Miniature;
+
+export interface Step {
+  title: string;
+  text: string;
+  from: number;
+}
+
+// The part of the canvas in view, as its centre and how far it is zoomed in.
+export interface View {
+  x: number;
+  y: number;
+  zoom: number;
+}
+
+export const STEP = 2;
+export const ROAD_WIDTH = 12;
+
+// ---------- small maths ----------
+
+export const clamp01 = (value: number) => Math.min(1, Math.max(0, value));
+export const lerp = (a: number, b: number, t: number) => a + (b - a) * t;
+export const ease = (t: number) => t * t * (3 - 2 * t);
+const smoothstep = (from: number, to: number, value: number) => ease(clamp01((value - from) / (to - from)));
+export const easeInOut = (t: number) => (t < 0.5 ? 4 * t * t * t : 1 - (-2 * t + 2) ** 3 / 2);
+// A knife sets off fast and slows as the paint drags on it.
+export const easeOut = (t: number) => 1 - (1 - t) ** 2.2;
+
+const add = (a: Vec, b: Vec): Vec => [a[0] + b[0], a[1] + b[1]];
+const sub = (a: Vec, b: Vec): Vec => [a[0] - b[0], a[1] - b[1]];
+const scale = (a: Vec, k: number): Vec => [a[0] * k, a[1] * k];
+const length = (a: Vec) => Math.hypot(a[0], a[1]);
+const normalize = (a: Vec): Vec => scale(a, 1 / (length(a) || 1));
+
+function hex(color: string): RGB {
+  const value = Number.parseInt(color.slice(1), 16);
+  return [((value >> 16) & 255) / 255, ((value >> 8) & 255) / 255, (value & 255) / 255];
+}
+
+// Seeded, so the motive comes out the same every time and on every device, and a painting can be painted again from
+// its seed.
+function random(seed: number) {
+  let state = seed >>> 0;
+  return () => {
+    state = (state + 0x6d2b79f5) >>> 0;
+    let t = state;
+    t = Math.imul(t ^ (t >>> 15), t | 1);
+    t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+
+function cubic(out: Vec[], p0: Vec, p1: Vec, p2: Vec, p3: Vec, steps = 48) {
+  for (let i = 1; i <= steps; i++) {
+    const t = i / steps;
+    const u = 1 - t;
+    const a = u * u * u;
+    const b = 3 * u * u * t;
+    const c = 3 * u * t * t;
+    const d = t * t * t;
+    out.push([a * p0[0] + b * p1[0] + c * p2[0] + d * p3[0], a * p0[1] + b * p1[1] + c * p2[1] + d * p3[1]]);
+  }
+}
+
+// The same line with its points `step` apart.
+function resample(points: Vec[], step = STEP): Vec[] {
+  const out: Vec[] = [points[0]!];
+  let carried = 0;
+  for (let i = 1; i < points.length; i++) {
+    const a = points[i - 1]!;
+    const b = points[i]!;
+    const segment = length(sub(b, a));
+    let at = step - carried;
+    while (at <= segment) {
+      out.push(add(a, scale(sub(b, a), at / segment)));
+      at += step;
+    }
+    carried = segment - (at - step);
+  }
+  const last = points[points.length - 1]!;
+  if (length(sub(last, out[out.length - 1]!)) > step * 0.25) out.push(last);
+  return out;
+}
+
+const polylineLength = (points: Vec[]) => points.reduce((sum, point, i) => (i === 0 ? 0 : sum + length(sub(point, points[i - 1]!))), 0);
+
+// Where on a line `distance` along it, and which way it runs there.
+export function along(points: Vec[], distance: number): { at: Vec; angle: number } {
+  const index = Math.min(points.length - 2, Math.max(0, Math.floor(distance / STEP)));
+  const a = points[index]!;
+  const b = points[index + 1]!;
+  const t = clamp01(distance / STEP - index);
+  return { at: add(a, scale(sub(b, a), t)), angle: Math.atan2(b[1] - a[1], b[0] - a[0]) };
+}
+
+// Like `along`, but carrying straight on past either end.
+function beyond(points: Vec[], distance: number): Vec {
+  const end = (points.length - 1) * STEP;
+  if (distance >= 0 && distance <= end) return along(points, distance).at;
+  const [a, b] = distance < 0 ? [points[0]!, points[1]!] : [points[points.length - 2]!, points[points.length - 1]!];
+  const direction = normalize(sub(b, a));
+  return distance < 0 ? add(points[0]!, scale(direction, distance)) : add(points[points.length - 1]!, scale(direction, distance - end));
+}
+
+// ---------- the mountain ----------
+
+// The pass, in the saddle between two summits, where the road goes over the top.
+export const PASS: Vec = [566, 296];
+
+// The skyline from left to right: a big summit on the left, a smaller one on the right, the pass between them.
+const SKYLINE: Vec[] = [
+  [-40, 330],
+  [30, 262],
+  [92, 176],
+  [150, 118],
+  [204, 60],
+  [246, 96],
+  [300, 128],
+  [352, 146],
+  [410, 186],
+  [468, 238],
+  [520, 276],
+  PASS,
+  [606, 284],
+  [650, 238],
+  [694, 172],
+  [734, 124],
+  [770, 152],
+  [840, 226],
+];
+const SUMMITS = [4, 15];
+
+// How far down the skyline is above `x`.
+function skyline(x: number): number {
+  for (let i = 1; i < SKYLINE.length; i++) {
+    const [ax, ay] = SKYLINE[i - 1]!;
+    const [bx, by] = SKYLINE[i]!;
+    if (x <= bx) return ay + (by - ay) * clamp01((x - ax) / (bx - ax));
+  }
+  return SKYLINE[SKYLINE.length - 1]![1];
+}
+
+// The mountain's outline on the canvas, for whatever should disappear behind the skyline.
+export const MOUNTAIN_OUTLINE = `M0 ${skyline(0)} ${SKYLINE.filter(([x]) => x > 0 && x < CANVAS.width)
+  .map(([x, y]) => `L${x} ${y}`)
+  .join(' ')} L${CANVAS.width} ${skyline(CANVAS.width)} L${CANVAS.width} ${CANVAS.height} L0 ${CANVAS.height} Z`;
+
+// How large things are drawn on the slope compared with the bottom of the canvas: up by the pass, which is further
+// away, under half the size.
+export const perspective = (y: number) => lerp(0.45, 1.12, clamp01((y - PASS[1]) / (CANVAS.height - PASS[1])));
+
+// ---------- the road ----------
+
+interface Hairpin {
+  // Which side the road turns on: 1 for the right, -1 for the left.
+  side: 1 | -1;
+  at: Vec;
+  r: number;
+  // How much wider than tall the bend is.
+  stretch: number;
+}
+
+// The bends, from the bottom of the canvas to the top. Two wide ones on the way in, then the ladder the pass is
+// known for, drawing in towards the saddle and smaller the further away it gets. The real north ramp has 48
+// hairpins; the canvas has room for about ten.
+function hairpins(rand: () => number): Hairpin[] {
+  const out: Hairpin[] = [
+    { side: -1, at: [165, 806], r: 46, stretch: 1.1 },
+    { side: 1, at: [652, 700], r: 34, stretch: 1.15 },
+  ];
+  let y = 666;
+  for (let k = 0; ; k++) {
+    const side = k % 2 === 0 ? -1 : 1;
+    const size = perspective(y);
+    const r = 25 * size;
+    const center = y - (7 + rand() * 8) * size - r;
+    // Room left above for the last stretch up into the saddle.
+    if (center - r < PASS[1] + 60 * size) break;
+    // 0 at the foot of the ladder, 1 at the pass.
+    const depth = clamp01((666 - center) / (666 - PASS[1]));
+    const middle = lerp(470, PASS[0], depth) + 34 * size * Math.sin((666 - center) / 110 + 0.5);
+    const reach = 175 * size * (0.8 + rand() * 0.35);
+    out.push({ side, at: [middle + side * reach, center], r, stretch: 1.02 + rand() * 0.2 });
+    y = center - r;
+  }
+  return out;
+}
+
+const HAIRPINS = hairpins(random(1825));
+export const HAIRPIN_COUNT = HAIRPINS.length;
+
+function traverse(out: Vec[], p0: Vec, d0: Vec, p3: Vec, d3: Vec, sag: number) {
+  const mid: Vec = [(p0[0] + p3[0]) / 2, (p0[1] + p3[1]) / 2 + sag];
+  const tangent = normalize(sub(p3, p0));
+  const k1 = length(sub(mid, p0)) * 0.42;
+  const k2 = length(sub(p3, mid)) * 0.42;
+  cubic(out, p0, add(p0, scale(d0, k1)), sub(mid, scale(tangent, k1)), mid);
+  cubic(out, mid, add(mid, scale(tangent, k2)), sub(p3, scale(d3, k2)), p3);
+}
+
+function bend(out: Vec[], { side, at: [cx, cy], r, stretch }: Hairpin) {
+  const steps = 40;
+  for (let i = 1; i <= steps; i++) {
+    const phi = Math.PI / 2 - side * ((Math.PI * i) / steps);
+    out.push([cx + r * stretch * Math.cos(phi), cy + r * Math.sin(phi)]);
+  }
+}
+
+function buildRoad(): Vec[] {
+  const rand = random(1820);
+  const start: Vec = [548, 1036];
+  const out: Vec[] = [start];
+  const first = HAIRPINS[0]!;
+  const firstEntry: Vec = [first.at[0], first.at[1] + first.r];
+  cubic(out, start, [520, 950], [firstEntry[0] + 220, firstEntry[1] + 8], firstEntry);
+  HAIRPINS.forEach((hairpin, index) => {
+    bend(out, hairpin);
+    const exit: Vec = [hairpin.at[0], hairpin.at[1] - hairpin.r];
+    const heading: Vec = [-hairpin.side, 0];
+    const next = HAIRPINS[index + 1];
+    if (next) {
+      const long = Math.abs(next.at[0] - exit[0]) > 400;
+      traverse(out, exit, heading, [next.at[0], next.at[1] + next.r], heading, (rand() - 0.5) * (long ? 40 : 12) * perspective(exit[1]));
+    } else {
+      // The last stretch, up into the saddle and over the pass.
+      const span = length(sub(PASS, exit));
+      cubic(out, exit, add(exit, scale(heading, span * 0.5)), [PASS[0], PASS[1] + span * 0.45], PASS);
+    }
+  });
+  return resample(out);
+}
+
+export const ROAD = buildRoad();
+export const roadWidth = (y: number) => ROAD_WIDTH * perspective(y);
+export const ROAD_LENGTH = polylineLength(ROAD);
+
+// The point on the road nearest to `target`, its direction of travel uphill, and how far up the road it is.
+function onRoad(target: Vec) {
+  let best = 0;
+  let bestDistance = Infinity;
+  ROAD.forEach((point, index) => {
+    const distance = length(sub(point, target));
+    if (distance < bestDistance) {
+      bestDistance = distance;
+      best = index;
+    }
+  });
+  return { ...along(ROAD, best * STEP), distance: best * STEP };
+}
+
+// ---------- the strokes ----------
+
+const PALETTE = {
+  pencil: hex('#55555c'),
+  sky: ['#86c6e8', '#90cdeb', '#7dbfe4', '#99d2ed'].map(hex),
+  skyStreaks: ['#d8eef9', '#b7e0f3', '#eef8fc'].map(hex),
+  snow: hex('#f4f3ee'),
+  snowStreak: hex('#cfdbe6'),
+  snowShade: hex('#a7b7ca'),
+  snowShadeStreak: hex('#d9e3ed'),
+  rockLit: hex('#c5c8c8'),
+  rockLitStreak: hex('#ecebe6'),
+  rockShade: hex('#8794a2'),
+  rockShadeStreak: hex('#b1bdc9'),
+  greens: ['#78b644', '#71af40', '#7fbd49', '#6aa93d', '#74b342'].map(hex),
+  greenStreaks: ['#b4d34f', '#a3c94b', '#5e9c38'].map(hex),
+  light: hex('#9fcb52'),
+  lightStreak: hex('#d7e36a'),
+  shade: hex('#4f8f39'),
+  shadeStreak: hex('#3f7d33'),
+  greys: ['#b2b8bd', '#a5acb2', '#bfc3c4', '#9aa2a9'].map(hex),
+  greyStreaks: ['#dde2e5', '#8a9299', '#c9c3b8'].map(hex),
+  road: hex('#2b2a2a'),
+  roadStreak: hex('#3b3a39'),
+  stone: hex('#aaa192'),
+  stoneStreak: hex('#857d70'),
+  wall: hex('#e6e3da'),
+  wallCap: hex('#c8c0b2'),
+  gravel: hex('#99948b'),
+  gravelStreak: hex('#b8b3a9'),
+} as const;
+
+const pick = <T>(rand: () => number, items: readonly T[]) => items[Math.floor(rand() * items.length)]!;
+
+// A gently bending line through `center`.
+function sweep(center: Vec, angle: number, span: number, curve: number): Vec[] {
+  const steps = Math.max(2, Math.ceil(span / STEP));
+  const points: Vec[] = [[0, 0]];
+  for (let i = 0; i < steps; i++) {
+    const heading = angle + curve * (i / steps - 0.5);
+    const last = points[points.length - 1]!;
+    points.push([last[0] + Math.cos(heading) * STEP, last[1] + Math.sin(heading) * STEP]);
+  }
+  const middle = points[Math.floor(points.length / 2)]!;
+  return points.map((point) => add(sub(point, middle), center));
+}
+
+// A knife stroke's width along its length: it swells as the blade flattens onto the canvas, then narrows as it lifts.
+function taper(rand: () => number, count: number, width: number): number[] {
+  const narrowing = 0.1 + rand() * 0.18;
+  const phase = rand() * 6;
+  return Array.from({ length: count }, (_, i) => {
+    const t = i / Math.max(1, count - 1);
+    return width * (0.88 + 0.12 * Math.sin(Math.PI * Math.min(1, t * 2.4))) * (1 - narrowing * t ** 1.6) * (1 + 0.04 * Math.sin(t * 7 + phase));
+  });
+}
+
+type Zone = 'sky' | 'summit' | 'scree' | 'meadow';
+
+// Where the summits' rock and snow give way to scree.
+const summitFoot = (x: number) => Math.min(skyline(x) + 135, 380);
+
+// Where the scree gives way to grass, which reaches higher on the right, where the slope gets the sun for longer.
+const grassLine = (x: number) => 490 - 0.12 * x + 26 * Math.sin(x / 70) + 14 * Math.sin(x / 23);
+
+// Sky above the skyline; then rock and snow, scree below that, and grass from there down.
+function zone([x, y]: Vec): Zone {
+  if (y < skyline(x)) return 'sky';
+  if (y < summitFoot(x)) return 'summit';
+  if (y < grassLine(x)) return 'scree';
+  return 'meadow';
+}
+
+// The summits are lit from the left: snow on the faces towards the light, blue-grey on the faces away from it, and
+// bare rock lower down towards the pass.
+function summitColors([x, y]: Vec): [RGB, RGB] {
+  const lit = x < SKYLINE[SUMMITS[0]!]![0] || (x > PASS[0] && x < SKYLINE[SUMMITS[1]!]![0]);
+  if (lit) return y < 285 ? [PALETTE.snow, PALETTE.snowStreak] : [PALETTE.rockLit, PALETTE.rockLitStreak];
+  return y < 255 ? [PALETTE.snowShade, PALETTE.snowShadeStreak] : [PALETTE.rockShade, PALETTE.rockShadeStreak];
+}
+
+// Which way the slope's contours run: the way the grass gets painted.
+const contour = ([x, y]: Vec) => -0.08 + 0.2 * Math.sin(x / 260 + y / 330);
+
+type Draft = Omit<PaintStroke, 'type' | 'length' | 'start' | 'end'>;
+
+const KNIFE = { tool: 'knife', rag: 1, lip: 0.45, cover: 0.86, grain: 0.14, lump: 1.1, dry: 0, front: 0.22, pencil: false } as const;
+
+// The part of a line on the canvas, give or take `margin`: past the edge the knife would only be painting air, and
+// the hand would be out of the picture.
+function onCanvas(points: Vec[], margin: number): Vec[] {
+  const inside = ([x, y]: Vec) => x > -margin && x < CANVAS.width + margin && y > -margin && y < CANVAS.height + margin;
+  const first = points.findIndex(inside);
+  const last = points.findLastIndex(inside);
+  return first < 0 || last - first < 8 ? points : points.slice(first, last + 1);
+}
+
+// The longest part of a line that stays clear below `edge` across the stroke's whole width: below the skyline, so the
+// mountain keeps a clean edge against the sky, or below the snow, so scree doesn't cover it. Empty if too little of
+// it does.
+function below(edge: (x: number) => number, points: Vec[], width: number, margin = 1.05): Vec[] {
+  const clear = ([x, y]: Vec) => y > Math.max(edge(x - width), edge(x), edge(x + width)) + width * margin;
+  let best: [number, number] = [0, -1];
+  let start = -1;
+  points.forEach((point, index) => {
+    if (!clear(point)) start = -1;
+    else {
+      if (start < 0) start = index;
+      if (index - start > best[1] - best[0]) best = [start, index];
+    }
+  });
+  return best[1] - best[0] >= 8 ? points.slice(best[0], best[1] + 1) : [];
+}
+
+function knife(rand: () => number, line: Vec[], width: number, color: RGB, streak: RGB, extra: Partial<Draft> = {}): Draft {
+  const points = onCanvas(line, 20);
+  return {
+    ...KNIFE,
+    points,
+    width,
+    widths: taper(rand, points.length, width),
+    color,
+    streak,
+    streakAmount: 0.35 + rand() * 0.5,
+    thickness: 3 + rand() * 0.8,
+    lump: 0.8 + rand() * 0.9,
+    seed: rand() * 100,
+    ...extra,
+  };
+}
+
+const middleOf = (draft: Draft) => draft.points[Math.floor(draft.points.length / 2)]!;
+
+// Which cells of the canvas, 10 mm square, still need paint, so no primer is left showing. Only cells `wanted` count.
+function coverage(wanted: (cell: Vec) => boolean) {
+  const size = 10;
+  const columns = CANVAS.width / size;
+  const rows = CANVAS.height / size;
+  const covered = new Uint8Array(columns * rows);
+  const center = (row: number, column: number): Vec => [(column + 0.5) * size, (row + 0.5) * size];
+  for (let row = 0; row < rows; row++) for (let column = 0; column < columns; column++) if (!wanted(center(row, column))) covered[row * columns + column] = 1;
+  return {
+    add({ points, widths }: Draft) {
+      // The paint starts where the knife lands and stops where it lifts, so nothing beyond either end counts.
+      const [first, second, before, last] = [points[0]!, points[1]!, points[points.length - 2]!, points[points.length - 1]!];
+      const between = (x: number, y: number) =>
+        (x - first[0]) * (second[0] - first[0]) + (y - first[1]) * (second[1] - first[1]) >= 0 && (x - last[0]) * (last[0] - before[0]) + (y - last[1]) * (last[1] - before[1]) <= 0;
+      for (let i = 0; i < points.length; i = i === points.length - 1 ? i + 1 : Math.min(i + 3, points.length - 1)) {
+        const [px, py] = points[i]!;
+        // Short of the full width: the edges are torn, and a bare sliver between strokes would show.
+        const reach = widths[i]! * 0.75;
+        for (let row = Math.max(0, Math.floor((py - reach) / size)); row <= Math.min(rows - 1, Math.floor((py + reach) / size)); row++) {
+          for (let column = Math.max(0, Math.floor((px - reach) / size)); column <= Math.min(columns - 1, Math.floor((px + reach) / size)); column++) {
+            const [x, y] = center(row, column);
+            if (Math.hypot(x - px, y - py) <= reach && between(x, y)) covered[row * columns + column] = 1;
+          }
+        }
+      }
+    },
+    isBare([x, y]: Vec) {
+      return !covered[Math.floor(y / size) * columns + Math.floor(x / size)];
+    },
+    // Gives up on a cell nothing could be fitted over.
+    skip([x, y]: Vec) {
+      covered[Math.floor(y / size) * columns + Math.floor(x / size)] = 1;
+    },
+    // The first bare cell from the top, if there is one.
+    bare(): Vec | null {
+      for (let row = 0; row < rows; row++) {
+        for (let column = 0; column < columns; column++) if (!covered[row * columns + column]) return center(row, column);
+      }
+      return null;
+    },
+  };
+}
+
+// The skyline, cut in with the knife pulled down each flank from the summit, so the top edge of the stroke is the
+// edge of the mountain.
+function ridges(rand: () => number): Draft[] {
+  const width = 34;
+  const flanks: [number, number][] = [
+    [SUMMITS[0]!, 0],
+    [SUMMITS[0]!, 11],
+    [SUMMITS[1]!, 11],
+    [SUMMITS[1]!, SKYLINE.length - 1],
+  ];
+  return flanks.flatMap(([from, to]) => {
+    const step = to > from ? 1 : -1;
+    const line: Vec[] = [];
+    for (let i = from; i !== to + step; i += step) line.push(SKYLINE[i]!);
+    // A little past the summit, so the two flanks overlap into a point.
+    line.unshift(add(line[0]!, scale(normalize(sub(line[0]!, line[1]!)), width * 0.5)));
+    const points = resample(line);
+    // Down from the skyline into the mountain by nearly the stroke's half-width.
+    const inside = points.map((point, index) => {
+      const [dx, dy] = normalize(sub(points[Math.min(points.length - 1, index + 1)]!, points[Math.max(0, index - 1)]!));
+      const normal: Vec = dx >= 0 ? [-dy, dx] : [dy, -dx];
+      return add(point, scale(normal, width * 0.92));
+    });
+    const parts = Math.max(1, Math.round(polylineLength(inside) / 240));
+    const each = Math.ceil(inside.length / parts);
+    return Array.from({ length: parts }, (_, part) => {
+      const piece = inside.slice(Math.max(0, part * each - 6), Math.min(inside.length, (part + 1) * each));
+      const [color, streak] = summitColors(middleOf({ points: piece } as Draft));
+      return knife(rand, piece, width, color, streak, { thickness: 3.8, lump: 1.4, rag: 1.2 });
+    });
+  });
+}
+
+function landscape(rand: () => number) {
+  // ----- the sky: wide strokes across, row by row from the top -----
+  const sky: Draft[] = [];
+  const skyCover = coverage(([x, y]) => y < skyline(x));
+  const skyStroke = (center: Vec) => {
+    const points = sweep(center, (rand() - 0.5) * 0.08, 380 + rand() * 160, (rand() - 0.5) * 0.15);
+    sky.push(knife(rand, rand() < 0.5 ? points : points.reverse(), 46 + rand() * 10, pick(rand, PALETTE.sky), pick(rand, PALETTE.skyStreaks), { lump: 0.5 + rand() * 0.6 }));
+    skyCover.add(sky[sky.length - 1]!);
+  };
+  for (let y = 10; y < 340; y += 62) {
+    for (let x = -60 + rand() * 80; x < 860; x += 330 + rand() * 80) {
+      const center: Vec = [x + 200, y + (rand() - 0.5) * 18];
+      if (center[1] < skyline(center[0]) + 20) skyStroke(center);
+    }
+  }
+  for (let gap = skyCover.bare(), guard = 0; gap && guard < 60; gap = skyCover.bare(), guard++) skyStroke(gap);
+
+  // ----- the mountain: summits, scree and meadows, each stroke kept below the skyline -----
+  const summit: Draft[] = [];
+  const scree: Draft[] = [];
+  const meadow: Draft[] = [];
+  const ground = coverage(([x, y]) => y >= skyline(x));
+  const ridge = ridges(rand);
+  ridge.forEach(ground.add);
+
+  const stroke = (center: Vec, area = zone(center)) => {
+    // Further up the slope, smaller strokes.
+    const size = Math.max(0.55, perspective(center[1]));
+    let line: Vec[];
+    let width: number;
+    let colors: [RGB, RGB];
+    let into: Draft[];
+    if (area === 'summit' || area === 'sky') {
+      // Pulled down the fall line from here, away from the nearer summit, and only as wide as there is room for
+      // below the skyline.
+      const peak = SKYLINE[Math.abs(center[0] - SKYLINE[SUMMITS[0]!]![0]) < Math.abs(center[0] - SKYLINE[SUMMITS[1]!]![0]) ? SUMMITS[0]! : SUMMITS[1]!]!;
+      const angle = Math.atan2(center[1] - peak[1] + 60, center[0] - peak[0]) + (rand() - 0.5) * 0.4;
+      const span = 170 + rand() * 90;
+      const room = (center[1] - Math.max(skyline(center[0] - 40), skyline(center[0]), skyline(center[0] + 40))) / 1.1;
+      width = Math.min(44 + rand() * 16, room);
+      if (width < 12) return false;
+      line = sweep(add(center, scale([Math.cos(angle), Math.sin(angle)], span * 0.45)), angle, span, (rand() - 0.5) * 0.6);
+      colors = summitColors(center);
+      into = summit;
+    } else if (area === 'scree') {
+      // Scree lies in broad slabs across the slope, some slanting down it.
+      const across = Math.max(0.78, size);
+      const slant = rand() < 0.45;
+      const angle = (slant ? Math.sign(center[0] - PASS[0] || 1) * 0.65 + (rand() - 0.5) * 0.4 : contour(center) + (rand() - 0.5) * 0.5) + (rand() < 0.5 ? Math.PI : 0);
+      width = (60 + rand() * 26) * across;
+      line = below(summitFoot, sweep(center, angle, (250 + rand() * 130) * across, (rand() - 0.5) * 1.1), width, 0.4);
+      colors = [pick(rand, PALETTE.greys), pick(rand, PALETTE.greyStreaks)];
+      into = scree;
+    } else {
+      // Mostly along the contours, now and then straight down the slope.
+      const steep = center[1] > 640 && rand() < 0.14;
+      const angle = (steep ? 1.4 + (rand() - 0.5) * 0.7 : contour(center) + (rand() - 0.5) * 0.4) + (rand() < 0.5 ? Math.PI : 0);
+      width = (66 + rand() * 30) * size;
+      line = below(grassLine, sweep(center, angle, (300 + rand() * 180) * size, (rand() - 0.5) * 1.1), width, 0.6);
+      colors = [pick(rand, PALETTE.greens), pick(rand, PALETTE.greenStreaks)];
+      into = meadow;
+    }
+    const kept = below(skyline, line, width);
+    if (kept.length === 0) return false;
+    const draft = knife(rand, kept, width, ...colors);
+    into.push(draft);
+    ground.add(draft);
+    return true;
+  };
+
+  // Well spread first, then into whatever gaps are left.
+  const centers: Vec[] = [];
+  for (let tries = 0; tries < 4000 && centers.length < 52; tries++) {
+    const center: Vec = [-20 + rand() * 840, rand() * 1040];
+    if (zone(center) === 'sky') continue;
+    const spacing = 135 * Math.max(0.55, perspective(center[1]));
+    if (centers.every((other) => length(sub(other, center)) > spacing)) centers.push(center);
+  }
+  centers.forEach((center) => stroke(center));
+  // Just under the snow or the scree, a stroke kept clear of the edge can come out short of the gap. The zone above is
+  // allowed over the edge, the way scree spills into the grass, so one of its strokes covers it instead.
+  const above: Partial<Record<Zone, Zone>> = { meadow: 'scree', scree: 'summit' };
+  for (let gap = ground.bare(), guard = 0; gap && guard < 240; gap = ground.bare(), guard++) {
+    const covers = (area: Zone) => stroke(gap, area) && !ground.isBare(gap);
+    const area = zone(gap);
+    const higher = above[area];
+    // Close under the skyline, the ridge's own strokes cover what nothing else can fit into.
+    if (!covers(area) && !(higher && covers(higher))) ground.skip(gap);
+  }
+
+  // Far to near, the way a landscape is painted: each stroke overlaps the ones further up the slope.
+  const highest = (a: Draft, b: Draft) => middleOf(a)[1] - middleOf(b)[1];
+  sky.sort(highest);
+  summit.sort(highest);
+  scree.sort(highest);
+  meadow.sort(highest);
+
+  // Light and shade over the grass: two long sweeps, then shorter strokes between the bends.
+  const accents: Draft[] = [
+    knife(rand, sweep([70, 900], 1.75, 460, 0.7).reverse(), 72, PALETTE.light, PALETTE.lightStreak, { streakAmount: 0.8, thickness: 4 }),
+    knife(rand, sweep([748, 780], 1.45, 400, -0.6), 64, PALETTE.light, PALETTE.lightStreak, { streakAmount: 0.7, thickness: 3.8 }),
+  ];
+  for (let i = 0; i < 5; i++) {
+    let center: Vec;
+    do center = [60 + rand() * 680, 520 + rand() * 480];
+    while (zone(center) !== 'meadow');
+    const size = perspective(center[1]);
+    const dark = i % 3 === 2;
+    accents.push(
+      knife(rand, sweep(center, contour(center) + (rand() - 0.5) * 0.5, (150 + rand() * 120) * size, (rand() - 0.5) * 0.9), (26 + rand() * 18) * size, dark ? PALETTE.shade : PALETTE.light, dark ? PALETTE.shadeStreak : PALETTE.lightStreak, {
+        thickness: 3.4 + rand(),
+        streakAmount: 0.6,
+      }),
+    );
+  }
+
+  return { sky, summits: [...summit, ...ridge], slopes: [...scree, ...meadow, ...accents] };
+}
+
+// How thick the asphalt goes on, in millimetres.
+const ROAD_THICKNESS = 11;
+
+// How far the paver drives on over the pass, so the roller behind it goes out of sight behind the skyline too.
+const RUN_OUT = 90;
+
+// The road in one go, laid by a paver driving in from below the canvas and up over the pass. Its screed leaves
+// straighter edges and a smoother top than a brush would, and it slows down for the bends.
+function paving(rand: () => number): Draft {
+  const end = ROAD[ROAD.length - 1]!;
+  const heading = normalize(sub(end, ROAD[ROAD.length - 2]!));
+  const points = [...ROAD, ...Array.from({ length: Math.ceil(RUN_OUT / STEP) }, (_, i) => add(end, scale(heading, (i + 1) * STEP)))];
+  const phase = rand() * 6;
+  const widths = points.map((point, i) => roadWidth(point[1]) * (1 + 0.02 * Math.sin(i * STEP * 0.013 + phase)));
+  // How sharply the road turns at each point, smoothed so the machine brakes before a bend and speeds up after it.
+  const turn = points.map((point, i) => {
+    const previous = points[Math.max(0, i - 1)]!;
+    const next = points[Math.min(points.length - 1, i + 1)]!;
+    const a = Math.atan2(point[1] - previous[1], point[0] - previous[0]);
+    const b = Math.atan2(next[1] - point[1], next[0] - point[0]);
+    return Math.abs(Math.atan2(Math.sin(b - a), Math.cos(b - a))) / STEP;
+  });
+  const reach = 10;
+  const smooth = turn.map((_, i) => {
+    let sum = 0;
+    for (let k = -reach; k <= reach; k++) sum += turn[Math.min(turn.length - 1, Math.max(0, i + k))]!;
+    return sum / (reach * 2 + 1);
+  });
+  const timing = [0];
+  for (let i = 1; i < points.length; i++) timing.push(timing[i - 1]! + 1 + 26 * smooth[i]!);
+  const total = timing[timing.length - 1]!;
+  return {
+    tool: 'paver',
+    points,
+    width: ROAD_WIDTH,
+    widths,
+    timing: timing.map((value) => value / total),
+    // Just short of the skyline, so the end of the road doesn't stick up into the sky.
+    paintLength: ROAD_LENGTH - 6,
+    color: PALETTE.road,
+    streak: PALETTE.roadStreak,
+    streakAmount: 0.45,
+    // Thicker than the grass, and covering it almost entirely, so the road stands up off the slope on its walls.
+    thickness: ROAD_THICKNESS,
+    rag: 0.3,
+    lip: 0.55,
+    cover: 0.92,
+    grain: 0.13,
+    lump: 0.25,
+    dry: 0,
+    front: 0,
+    pencil: false,
+    seed: rand() * 100,
+  };
+}
+
+// Where the 911 has pulled over: a lay-by on the near side of the first long straight, behind the rider, with the
+// car's wheels towards the outer edge of the gravel.
+const PULL_OVER = onRoad([262, 757]);
+const LAY_BY_WIDTH = 7 * perspective(PULL_OVER.at[1]);
+const LAY_BY_LENGTH = 96 * perspective(PULL_OVER.at[1]);
+// How far the lay-by has widened `distance` up the road, from 0 at either end to 1 along its middle.
+function layByShape(distance: number) {
+  const t = (distance - PULL_OVER.distance) / LAY_BY_LENGTH + 0.5;
+  return t < 0 || t > 1 ? 0 : ease(clamp01(t / 0.32)) * ease(clamp01((1 - t) / 0.32));
+}
+// Square to the road, towards the bottom of the canvas: the side of it nearer the viewer.
+const nearSide = (angle: number): Vec => [-Math.sin(angle), Math.cos(angle)];
+const NEAR_SIDE = nearSide(PULL_OVER.angle);
+const besideRoad = (distance: number, offset: number) => {
+  const { at, angle } = along(ROAD, distance);
+  return add(at, scale(nearSide(angle), roadWidth(at[1]) + offset));
+};
+const PARKED = besideRoad(PULL_OVER.distance, LAY_BY_WIDTH * 0.95);
+
+// The lay-by in gravel, a short knife stroke along the edge of the road. It widens out of the verge and narrows back
+// into it, so its inner edge keeps to the road all the way.
+function layBy(rand: () => number): Draft {
+  const count = Math.round(LAY_BY_LENGTH / STEP);
+  const distances = Array.from({ length: count }, (_, i) => PULL_OVER.distance + (i - (count - 1) / 2) * STEP);
+  const widths = distances.map((distance) => LAY_BY_WIDTH * (0.15 + 0.85 * layByShape(distance)));
+  const points = distances.map((distance, i) => besideRoad(distance, widths[i]! * 0.45));
+  return knife(rand, points, LAY_BY_WIDTH, PALETTE.gravel, PALETTE.gravelStreak, { widths, streakAmount: 0.55, thickness: 2.3, lump: 0.3, lip: 0.25, rag: 0.5, grain: 0.08 });
+}
+
+// ---------- the walls under the road ----------
+
+// The road is held up off the slope on stone walls, as the real one is, and from below the faces of those walls show
+// under every edge on the valley side: under each straight, and round the outside of a bend as it comes towards the
+// viewer. A face hangs straight down the canvas from the edge, this tall at the bottom of the canvas and smaller up
+// the slope, and narrows to nothing where the edge turns side-on.
+const FACE_HEIGHT = 13;
+// How far the top of a face reaches in under the road, so the asphalt laid over it leaves no gap.
+const TUCK = 1.4;
+
+interface Face {
+  points: Vec[];
+  widths: number[];
+  stones: number;
+}
+
+// The faces, and the lines of the parapets along the top of the walls, which carry on round the outside of each bend
+// past where its face turns out of sight.
+function buildWalls(): { faces: Face[]; parapets: Vec[][] } {
+  const faces: Face[] = [];
+  const parapets: Vec[][] = [];
+  for (const side of [1, -1] as const) {
+    // The road's edge on this side, out round the lay-by on the near side, where the wall holds up the gravel too.
+    const edge = resample(
+      ROAD.map((point, i) => {
+        const [tx, ty] = normalize(sub(ROAD[Math.min(ROAD.length - 1, i + 1)]!, ROAD[Math.max(0, i - 1)]!));
+        const out = roadWidth(point[1]) + (side === 1 ? LAY_BY_WIDTH * 1.3 * layByShape(i * STEP) : 0);
+        return add(point, scale([-ty * side, tx * side], out));
+      }),
+    );
+    const at = (i: number) => edge[Math.min(edge.length - 1, Math.max(0, i))]!;
+    const tangent = (i: number) => normalize(sub(at(i + 1), at(i - 1)));
+    let face: { points: Vec[]; widths: number[] } = { points: [], widths: [] };
+    let parapet: Vec[] = [];
+    const endFace = () => {
+      if (face.points.length >= 8) {
+        const middle = face.points[Math.floor(face.points.length / 2)]!;
+        faces.push({ ...face, stones: FACE_HEIGHT * perspective(middle[1]) * 0.3 });
+      }
+      face = { points: [], widths: [] };
+    };
+    const endParapet = () => {
+      if (parapet.length >= 8) parapets.push(parapet);
+      parapet = [];
+    };
+    edge.forEach((point, i) => {
+      const [tx, ty] = tangent(i);
+      // Not over the pass, where the road goes out of sight, nor far off the canvas.
+      const shown = point[1] > skyline(point[0]) + 14 && point[0] > -20 && point[0] < CANVAS.width + 20 && point[1] < CANVAS.height + 20;
+      // How squarely the edge faces down the canvas, towards the viewer: on this side, as much as the road runs across.
+      const facing = tx * side;
+      const size = perspective(point[1]);
+      const height = FACE_HEIGHT * size * smoothstep(0.25, 0.7, facing);
+      if (shown && height >= 0.4) {
+        const tuck = TUCK * size;
+        face.points.push(add(point, [0, (height - tuck) / 2]));
+        face.widths.push((height + tuck) / 2);
+      } else endFace();
+      // The outside of a bend, where the road turns away from this edge.
+      const [bx, by] = sub(tangent(i + 3), tangent(i - 3));
+      const outside = (-bx * ty + by * tx) * side < -0.02;
+      if (shown && (facing > 0.3 || (outside && facing > -0.6))) parapet.push(point);
+      else endParapet();
+    });
+    endFace();
+    endParapet();
+  }
+  // Up the road, the way the walls would be built.
+  const upTheRoad = (line: Vec[]) => onRoad(line[0]!).distance;
+  faces.sort((a, b) => upTheRoad(a.points) - upTheRoad(b.points));
+  parapets.sort((a, b) => upTheRoad(a) - upTheRoad(b));
+  return { faces, parapets };
+}
+
+const { faces: FACES, parapets: PARAPETS } = buildWalls();
+
+// Each face in stone, with a fine brush. The stones in it are its own, not the painting's, so adding the walls leaves
+// every other stroke of a painting where it was.
+function wallFaces(): Draft[] {
+  const rand = random(1830);
+  return FACES.map(({ points, widths, stones }) => ({
+    tool: 'liner',
+    points,
+    width: Math.max(...widths),
+    widths,
+    stones,
+    color: PALETTE.stone,
+    streak: PALETTE.stoneStreak,
+    streakAmount: 0.5,
+    // As thick as the road where it holds it up: the paver's load runs thinner towards the pass.
+    thickness: ROAD_THICKNESS * lerp(1.12, 0.8, onRoad(points[Math.floor(points.length / 2)]!).distance / ROAD_LENGTH),
+    rag: 0.35,
+    lip: 0.1,
+    cover: 0.9,
+    grain: 0.05,
+    lump: 0.15,
+    dry: 0,
+    front: 0,
+    pencil: false,
+    seed: rand() * 100,
+  }));
+}
+
+// A low parapet along the top of each wall, standing a little proud of the road, in stone blocks with every other one
+// whitewashed, as on the real pass. It narrows in at either end, where the brush lands and lifts.
+function parapets(): Draft[] {
+  const rand = random(1840);
+  return PARAPETS.map((points) => {
+    const middle = points[Math.floor(points.length / 2)]!;
+    const last = points.length - 1;
+    const widths = points.map((point, i) => {
+      const size = perspective(point[1]);
+      const ends = Math.min(1, (i * STEP) / (12 * size), ((last - i) * STEP) / (12 * size));
+      return 1.5 * size * (0.35 + 0.65 * ease(ends));
+    });
+    return {
+      tool: 'liner',
+      points,
+      width: Math.max(...widths),
+      widths,
+      blocks: 3.6 * perspective(middle[1]),
+      color: PALETTE.wall,
+      streak: PALETTE.wallCap,
+      streakAmount: 0.15,
+      thickness: 4.5,
+      rag: 0.5,
+      lip: 0.2,
+      cover: 0.3,
+      grain: 0.25,
+      lump: 0.6,
+      dry: 0,
+      front: 0.1,
+      pencil: false,
+      seed: rand() * 100,
+    };
+  });
+}
+
+function sketch(rand: () => number, line: Vec[]): Draft {
+  // A hand doesn't follow a line exactly: let the pencil wander a little either side of it.
+  const phases = [rand() * 6, rand() * 6, rand() * 6];
+  const points = line.map((point, index) => {
+    const s = index * STEP;
+    const next = line[Math.min(index + 1, line.length - 1)]!;
+    const previous = line[Math.max(index - 1, 0)]!;
+    const tangent = normalize(sub(next, previous));
+    const wobble = 1.1 * Math.sin(s * 0.013 + phases[0]!) + 0.6 * Math.sin(s * 0.041 + phases[1]!) + 0.3 * Math.sin(s * 0.11 + phases[2]!);
+    return add(point, scale([-tangent[1], tangent[0]], wobble));
+  });
+  return {
+    tool: 'pencil',
+    points,
+    width: 0.9,
+    widths: points.map(() => 0.9),
+    color: PALETTE.pencil,
+    streak: PALETTE.pencil,
+    streakAmount: 0,
+    thickness: 0,
+    rag: 0.2,
+    lip: 0,
+    cover: 0,
+    grain: 0,
+    lump: 0,
+    dry: 0,
+    front: 0,
+    pencil: true,
+    seed: rand() * 100,
+  };
+}
+
+// ---------- the clock ----------
+
+const CYCLIST = onRoad([390, 748]);
+// The 911 stands in the lay-by, its wheels on the gravel, facing up the road.
+const CAR_SCALE = perspective(PARKED[1]);
+const CAR = add(PARKED, scale(NEAR_SIDE, -CAR_STANDS * CAR_SCALE));
+// Each figure is drawn to the scale of the slope where it is, and the view goes in as far as it takes to make it
+// out. The rider travels uphill, seen from above, mostly bike: two thin lines either side of a back. The 911 is seen
+// from the side, so the bike on its roof stands up, and the hotels at the top of the pass stand upright on the
+// skyline.
+const MINIATURES: { sprite: Sprite; at: Vec; angle: number; scale: number; zoom: number }[] = [
+  { sprite: 'cyclist', at: CYCLIST.at, angle: CYCLIST.angle, scale: perspective(CYCLIST.at[1]), zoom: 6.5 },
+  { sprite: 'car', at: CAR, angle: PULL_OVER.angle, scale: CAR_SCALE, zoom: 8 },
+  { sprite: 'pass', at: [PASS[0], PASS[1] - 2], angle: 0, scale: 1, zoom: 4.2 },
+];
+
+// When a part of the painting goes on.
+interface Slot {
+  start: number;
+  end: number;
+}
+
+// How long the knife takes over the sky, the summits and the slopes, in seconds. Each painting has its own number of
+// strokes, and they share this time out between them, so the clock is the same whichever painting is on the easel.
+const KNIFE_TIME = { sky: 3.7, summits: 3.5, slopes: 9.3 } as const;
+// How long the brush takes over the faces of the walls under the road, and over the parapets along their tops.
+const WALL_TIME = { faces: 3.2, parapets: 2.6 } as const;
+
+// The clock: the steps, where the view goes, and a slot for each part of the painting. It doesn't depend on the
+// strokes, so the page knows it before a painting is composed.
+function schedule() {
+  const steps: Step[] = [];
+  const views: { at: number; view: View }[] = [];
+  const whole: View = { x: CANVAS.width / 2, y: CANVAS.height / 2, zoom: 1 };
+  let clock = 0.9;
+
+  const slot = (duration: number, gap = 0): Slot => {
+    const taken = { start: clock, end: clock + duration };
+    clock += duration + gap;
+    return taken;
+  };
+  // Strokes one after the other in `seconds`, each in time with its length.
+  const inTurn = (lengths: number[], seconds: number, each = 0.08, gap = 0.04) => {
+    const speed = lengths.reduce((sum, value) => sum + value, 0) / (seconds - lengths.length * each - (lengths.length - 1) * gap);
+    return lengths.map((value, index) => slot(each + value / speed, index === lengths.length - 1 ? 0 : gap));
+  };
+  // A pause while one tool is put down and the next picked up.
+  const change = (seconds = 0.9) => {
+    clock += seconds;
+  };
+
+  steps.push({ from: 0, title: 'Sketch', text: 'Pencil first: the skyline, with the pass in the saddle between two summits, then the road climbing up to it the way the north ramp climbs from Trafoi.' });
+  const sketch = { skyline: slot(1.5, 0.3), road: slot(2.8) };
+  change(0.8);
+
+  steps.push({ from: clock - 0.4, title: 'Sky and summits', text: 'Blue across the top, then the summits with a palette knife: snow where the light falls, blue-grey where it doesn’t, and the ridge cut in sharp against the sky.' });
+  const sky = slot(KNIFE_TIME.sky);
+  const summits = slot(KNIFE_TIME.summits);
+  change(0.5);
+  steps.push({ from: clock - 0.25, title: 'Scree and meadows', text: 'Grey scree below the summits, then green all the way down, laid on thick and left the way the knife leaves it, each stroke smaller the further up the slope it is.' });
+  const slopes = slot(KNIFE_TIME.slopes);
+  change(0.9);
+
+  steps.push({
+    from: clock - 0.45,
+    title: 'The road',
+    text: 'Stone walls first, to hold the road up off the slope. Then a tiny paver lays the asphalt on top of them in one go, in over the bottom edge, slowing for every bend and over the pass, with a roller behind it. Gravel for a lay-by, and last a whitewashed parapet along the top of every wall.',
+  });
+  const faces = inTurn(FACES.map((points) => polylineLength(points.points)), WALL_TIME.faces);
+  change(0.9);
+  const paving = slot(9.5);
+  change(1.2);
+  const gravel = slot(0.5);
+  change(0.6);
+  const parapets = inTurn(PARAPETS.map(polylineLength), WALL_TIME.parapets);
+  change(0.6);
+
+  steps.push({ from: clock - 0.3, title: 'Miniatures', text: 'Last, with the finest brush: a rider on the climb, a green 911 pulled over in the lay-by with a pink gravel bike on its roof, and the hotels at the top of the pass.' });
+  views.push({ at: clock - 0.3, view: whole });
+  const miniatures = MINIATURES.map(({ at, zoom }, index) => {
+    const close: View = { x: at[0], y: at[1], zoom };
+    clock += index === 0 ? 1.3 : 1.2;
+    views.push({ at: clock - 0.15, view: close });
+    const taken = slot(1.8);
+    views.push({ at: clock + 0.3, view: close });
+    return taken;
+  });
+  clock += 0.35;
+  views.push({ at: clock + 1.9, view: whole });
+  clock += 2.4;
+
+  return { steps, views, duration: clock, slots: { sketch, sky, summits, slopes, faces, paving, parapets, gravel, miniatures } };
+}
+
+const SCHEDULE = schedule();
+export const STEPS = SCHEDULE.steps;
+export const DURATION = SCHEDULE.duration;
+const VIEWS = SCHEDULE.views;
+const SLOTS = SCHEDULE.slots;
+
+// One painting of the pass, its strokes in the order they go on. The skyline, the road, the colours and the clock are
+// the same in every painting; where each stroke goes, its size, and which of the colours on the palette it picks up
+// come from `seed`, so each one is painted a little differently, the way a painter would paint the same pass twice.
+export function compose(seed: number): Stroke[] {
+  const rand = random(seed);
+  const strokes: Stroke[] = [];
+  const paint = (draft: Draft, { start, end }: Slot) => strokes.push({ ...draft, type: 'paint', length: polylineLength(draft.points), start, end });
+
+  // Like a timelapse that speeds up once the idea is clear: the first strokes go on slowly, the rest quicker, all of
+  // them in the slot's time.
+  const knives = (drafts: Draft[], { start, end }: Slot, from: number, to: number) => {
+    const times = drafts.map((draft, index) => {
+      const pace = lerp(from, to, ease(index / Math.max(1, drafts.length - 1)));
+      return { duration: (0.08 + polylineLength(draft.points) / 2300) * pace, gap: index === drafts.length - 1 ? 0 : 0.04 * pace };
+    });
+    const fit = (end - start) / times.reduce((sum, { duration, gap }) => sum + duration + gap, 0);
+    let clock = start;
+    drafts.forEach((draft, index) => {
+      const { duration, gap } = times[index]!;
+      paint(draft, { start: clock, end: clock + duration * fit });
+      clock += (duration + gap) * fit;
+    });
+  };
+
+  paint(sketch(rand, resample(SKYLINE.filter(([x]) => x > -30 && x < CANVAS.width + 30))), SLOTS.sketch.skyline);
+  paint(sketch(rand, ROAD), SLOTS.sketch.road);
+
+  const { sky, summits, slopes } = landscape(rand);
+  knives(sky, SLOTS.sky, 0.9, 0.5);
+  knives(summits, SLOTS.summits, 0.75, 0.45);
+  knives(slopes, SLOTS.slopes, 0.8, 0.35);
+
+  wallFaces().forEach((draft, index) => paint(draft, SLOTS.faces[index]!));
+  paint(paving(rand), SLOTS.paving);
+  paint(layBy(rand), SLOTS.gravel);
+  parapets().forEach((draft, index) => paint(draft, SLOTS.parapets[index]!));
+
+  MINIATURES.forEach(({ sprite, at, angle, scale }, index) => {
+    strokes.push({ type: 'miniature', tool: 'detail', sprite, at, angle, scale, seed: rand() * 100, ...SLOTS.miniatures[index]! });
+  });
+  return strokes;
+}
+
+export const stepAt = (time: number) => Math.max(0, STEPS.findLastIndex((step) => time >= step.from));
+
+// Keeps a zoomed view on the canvas.
+function contain(view: View): View {
+  const halfWidth = CANVAS.width / 2 / view.zoom;
+  const halfHeight = CANVAS.height / 2 / view.zoom;
+  return {
+    zoom: view.zoom,
+    x: Math.min(CANVAS.width - halfWidth, Math.max(halfWidth, view.x)),
+    y: Math.min(CANVAS.height - halfHeight, Math.max(halfHeight, view.y)),
+  };
+}
+
+export function viewAt(time: number): View {
+  const first = VIEWS[0]!;
+  if (time <= first.at) return contain(first.view);
+  for (let i = 1; i < VIEWS.length; i++) {
+    const to = VIEWS[i]!;
+    if (time > to.at) continue;
+    const from = VIEWS[i - 1]!;
+    const t = easeInOut(clamp01((time - from.at) / (to.at - from.at)));
+    // Zoom moves at an even pace on a log scale, so going in feels as fast at the end as at the start.
+    const zoom = Math.exp(lerp(Math.log(from.view.zoom), Math.log(to.view.zoom), t));
+    // The centre keeps the point it is heading for steady on screen while the zoom changes.
+    const a = contain(from.view);
+    const b = contain(to.view);
+    const w = from.view.zoom === to.view.zoom ? t : (1 / a.zoom - 1 / zoom) / (1 / a.zoom - 1 / b.zoom);
+    return contain({ zoom, x: lerp(a.x, b.x, w), y: lerp(a.y, b.y, w) });
+  }
+  return contain(VIEWS[VIEWS.length - 1]!.view);
+}
+
+// How far along a stroke the tool is.
+export function progress(stroke: Stroke, time: number) {
+  const t = clamp01((time - stroke.start) / (stroke.end - stroke.start));
+  if (stroke.type === 'miniature') return ease(t);
+  if (stroke.timing) return machine(stroke.timing, t);
+  return stroke.tool === 'knife' ? easeOut(t) : stroke.tool === 'pencil' ? t : easeInOut(t);
+}
+
+// How far along a machine is `t` of the way through its time, from when it reaches each point.
+function machine(timing: number[], t: number) {
+  let low = 0;
+  let high = timing.length - 1;
+  while (high - low > 1) {
+    const middle = (low + high) >> 1;
+    if (timing[middle]! < t) low = middle;
+    else high = middle;
+  }
+  const span = timing[high]! - timing[low]!;
+  return (low + (span > 0 ? (t - timing[low]!) / span : 0)) / (timing.length - 1);
+}
+
+// ---------- the tool in the painter's hand ----------
+
+export interface ToolPose {
+  tool: Tool;
+  x: number;
+  y: number;
+  angle: number;
+  // The tool's size, which for the knife and the paver is the stroke's half-width.
+  size: number;
+  // 0 on the canvas, 1 well clear of it.
+  lift: number;
+  // Knives are held with the handle towards the painter, whichever way the stroke runs.
+  flip: boolean;
+  color: RGB;
+  // The roller behind the paver.
+  roller?: { x: number; y: number; angle: number };
+}
+
+function poseOn(stroke: Stroke, time: number): Omit<ToolPose, 'lift'> {
+  if (stroke.type === 'miniature') {
+    // The brush works over the figure from front to back, in small dabs.
+    const t = progress(stroke, time);
+    const half = { car: 22, cyclist: 10, pass: 30 }[stroke.sprite] * stroke.scale;
+    const sway = Math.sin(time * 31 + stroke.seed) * { car: 5, cyclist: 2.5, pass: 5 }[stroke.sprite] * stroke.scale;
+    const [x, y] = stroke.at;
+    const forward = half * (1 - 2 * t);
+    const cos = Math.cos(stroke.angle);
+    const sin = Math.sin(stroke.angle);
+    return { tool: 'detail', x: x + cos * forward - sin * sway, y: y + sin * forward + cos * sway, angle: 0, size: 1, flip: false, color: [0.2, 0.25, 0.2] };
+  }
+  const head = stroke.length * progress(stroke, time);
+  if (stroke.tool === 'paver') return paver(stroke, head);
+  const { at, angle } = along(stroke.points, head);
+  // The knife's handle goes on whichever side of the stroke is nearer the painter, at the bottom right.
+  const flip = -Math.sin(angle) * 0.5 + Math.cos(angle) * 0.85 < 0;
+  return { tool: stroke.tool, x: at[0], y: at[1], angle, size: stroke.tool === 'knife' ? stroke.width : 1, flip, color: stroke.color };
+}
+
+// A vehicle on the road, its back at `rear` and its front `span` further on. Pointing from one to the other, it cuts
+// the bends a little, the way anything with wheels or tracks does.
+function vehicle(points: Vec[], rear: number, span: number) {
+  const back = beyond(points, rear);
+  const front = beyond(points, rear + span);
+  return { at: back, angle: Math.atan2(front[1] - back[1], front[0] - back[0]) };
+}
+
+// The paver with its screed on the end of the fresh road, and the roller a little way behind it.
+function paver(stroke: PaintStroke, head: number): Omit<ToolPose, 'lift'> {
+  const size = stroke.widths[Math.min(stroke.widths.length - 1, Math.round(head / STEP))]!;
+  const body = vehicle(stroke.points, head, size * 2.3);
+  const roller = vehicle(stroke.points, head - size * 4.6, size * 2);
+  const center = beyond(stroke.points, head - size * 3.6);
+  return {
+    tool: 'paver',
+    x: body.at[0],
+    y: body.at[1],
+    angle: body.angle,
+    size,
+    flip: false,
+    color: stroke.color,
+    roller: { x: center[0], y: center[1], angle: roller.angle },
+  };
+}
+
+const lerpAngle = (a: number, b: number, t: number) => a + Math.atan2(Math.sin(b - a), Math.cos(b - a)) * t;
+
+// Where the hand rests when it isn't painting: off the canvas, towards the painter.
+function away(time: number, from: Omit<ToolPose, 'lift'>): Omit<ToolPose, 'lift'> {
+  const view = viewAt(time);
+  return { ...from, x: view.x + (CANVAS.width / 2 / view.zoom) * 1.6, y: view.y + (CANVAS.height / 2 / view.zoom) * 1.5 };
+}
+
+function travel(a: Omit<ToolPose, 'lift'>, b: Omit<ToolPose, 'lift'>, t: number): ToolPose {
+  const e = easeInOut(t);
+  return {
+    ...(t < 0.5 ? a : b),
+    x: lerp(a.x, b.x, e),
+    y: lerp(a.y, b.y, e),
+    angle: a.flip === b.flip ? lerpAngle(a.angle, b.angle, e) : e < 0.5 ? a.angle : b.angle,
+    size: lerp(a.size, b.size, e),
+    lift: Math.sin(Math.PI * t),
+  };
+}
+
+// Seconds the hand takes to come in at the start and to leave at the end.
+const ENTER = 0.7;
+
+// Where the tool is at `time`, over a painting's strokes in the order they go on, the way `compose` returns them.
+export function toolAt(strokes: Stroke[], time: number): ToolPose | null {
+  const index = strokes.findLastIndex((stroke) => stroke.start <= time);
+  const current = strokes[index];
+  if (current && time < current.end) return { ...poseOn(current, time), lift: 0 };
+  const next = strokes[index + 1];
+  if (!current) {
+    if (!next || time < next.start - ENTER) return null;
+    const landing = poseOn(next, next.start);
+    return travel(away(time, landing), landing, (time - (next.start - ENTER)) / ENTER);
+  }
+  const leaving = poseOn(current, current.end);
+  if (!next) {
+    const t = (time - current.end) / ENTER;
+    return t >= 1 ? null : travel(leaving, away(time, leaving), t);
+  }
+  const landing = poseOn(next, next.start);
+  const t = (time - current.end) / (next.start - current.end);
+  // The paver drives in and out of the picture by itself: the hand only puts the last tool down, or picks up the next.
+  if (next.tool === 'paver') return t < 0.5 ? travel(leaving, away(time, leaving), t * 2) : null;
+  if (current.tool === 'paver') return t < 0.5 ? null : travel(away(time, landing), landing, t * 2 - 1);
+  if (current.tool === next.tool) return travel(leaving, landing, t);
+  // A different tool: put this one down, then come back with the next.
+  return t < 0.5 ? travel(leaving, away(time, leaving), t * 2) : travel(away(time, landing), landing, t * 2 - 1);
+}

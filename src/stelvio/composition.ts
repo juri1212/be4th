@@ -38,6 +38,12 @@ export interface PaintStroke {
   timing?: number[];
   // How far along the line there is paint, where a machine drives on past the end of it.
   paintLength?: number;
+  // A stone wall's face, seen from in front, laid in stones this many millimetres high. Its width hangs straight down
+  // the canvas rather than square to the line, and it is thickest along the top, under the road.
+  stones?: number;
+  // A parapet laid in blocks this many millimetres long, every other one whitewashed and the rest in the streak's
+  // colour.
+  blocks?: number;
   seed: number;
   start: number;
   end: number;
@@ -88,6 +94,7 @@ export const ROAD_WIDTH = 12;
 export const clamp01 = (value: number) => Math.min(1, Math.max(0, value));
 export const lerp = (a: number, b: number, t: number) => a + (b - a) * t;
 export const ease = (t: number) => t * t * (3 - 2 * t);
+const smoothstep = (from: number, to: number, value: number) => ease(clamp01((value - from) / (to - from)));
 export const easeInOut = (t: number) => (t < 0.5 ? 4 * t * t * t : 1 - (-2 * t + 2) ** 3 / 2);
 // A knife sets off fast and slows as the paint drags on it.
 export const easeOut = (t: number) => 1 - (1 - t) ** 2.2;
@@ -338,8 +345,10 @@ const PALETTE = {
   greyStreaks: ['#dde2e5', '#8a9299', '#c9c3b8'].map(hex),
   road: hex('#2b2a2a'),
   roadStreak: hex('#3b3a39'),
+  stone: hex('#aaa192'),
+  stoneStreak: hex('#857d70'),
   wall: hex('#e6e3da'),
-  wallStreak: hex('#c9c5bb'),
+  wallCap: hex('#c8c0b2'),
   gravel: hex('#99948b'),
   gravelStreak: hex('#b8b3a9'),
 } as const;
@@ -640,6 +649,9 @@ function landscape(rand: () => number) {
   return { sky, summits: [...summit, ...ridge], slopes: [...scree, ...meadow, ...accents] };
 }
 
+// How thick the asphalt goes on, in millimetres.
+const ROAD_THICKNESS = 11;
+
 // How far the paver drives on over the pass, so the roller behind it goes out of sight behind the skyline too.
 const RUN_OUT = 90;
 
@@ -679,10 +691,11 @@ function paving(rand: () => number): Draft {
     color: PALETTE.road,
     streak: PALETTE.roadStreak,
     streakAmount: 0.45,
-    thickness: 4.2,
+    // Thicker than the grass, and covering it almost entirely, so the road stands up off the slope on its walls.
+    thickness: ROAD_THICKNESS,
     rag: 0.3,
     lip: 0.55,
-    cover: 0.75,
+    cover: 0.92,
     grain: 0.13,
     lump: 0.25,
     dry: 0,
@@ -692,44 +705,16 @@ function paving(rand: () => number): Draft {
   };
 }
 
-// The stone walls on the outside of each bend.
-function wallStrokes(rand: () => number): Draft[] {
-  return HAIRPINS.map(({ side, at: [cx, cy], r, stretch }) => {
-    const out: Vec[] = [];
-    const offset = roadWidth(cy) + 2.2;
-    const apex = side > 0 ? 0 : Math.PI;
-    const reach = 1.25;
-    for (let i = 0; i <= 30; i++) {
-      const phi = apex - side * reach + side * ((2 * reach * i) / 30);
-      out.push([cx + (r * stretch + offset) * Math.cos(phi), cy + (r + offset) * Math.sin(phi)]);
-    }
-    const points = resample(out);
-    return {
-      tool: 'liner',
-      points,
-      width: 1.9 * perspective(cy),
-      widths: points.map((_, i) => Math.max(0.8, 1.9 * perspective(cy)) * Math.sin(Math.PI * (0.1 + (0.8 * i) / Math.max(1, points.length - 1)))),
-      color: PALETTE.wall,
-      streak: PALETTE.wallStreak,
-      streakAmount: 0.4,
-      thickness: 1.6,
-      rag: 0.5,
-      lip: 0.2,
-      cover: 0.3,
-      grain: 0.15,
-      lump: 0.6,
-      dry: 0,
-      front: 0.1,
-      pencil: false,
-      seed: rand() * 100,
-    };
-  });
-}
-
 // Where the 911 has pulled over: a lay-by on the near side of the first long straight, behind the rider, with the
 // car's wheels towards the outer edge of the gravel.
 const PULL_OVER = onRoad([262, 757]);
 const LAY_BY_WIDTH = 7 * perspective(PULL_OVER.at[1]);
+const LAY_BY_LENGTH = 96 * perspective(PULL_OVER.at[1]);
+// How far the lay-by has widened `distance` up the road, from 0 at either end to 1 along its middle.
+function layByShape(distance: number) {
+  const t = (distance - PULL_OVER.distance) / LAY_BY_LENGTH + 0.5;
+  return t < 0 || t > 1 ? 0 : ease(clamp01(t / 0.32)) * ease(clamp01((1 - t) / 0.32));
+}
 // Square to the road, towards the bottom of the canvas: the side of it nearer the viewer.
 const nearSide = (angle: number): Vec => [-Math.sin(angle), Math.cos(angle)];
 const NEAR_SIDE = nearSide(PULL_OVER.angle);
@@ -742,13 +727,149 @@ const PARKED = besideRoad(PULL_OVER.distance, LAY_BY_WIDTH * 0.95);
 // The lay-by in gravel, a short knife stroke along the edge of the road. It widens out of the verge and narrows back
 // into it, so its inner edge keeps to the road all the way.
 function layBy(rand: () => number): Draft {
-  const count = Math.round((96 * perspective(PULL_OVER.at[1])) / STEP);
-  const widths = Array.from({ length: count }, (_, i) => {
-    const t = i / (count - 1);
-    return LAY_BY_WIDTH * (0.15 + 0.85 * ease(clamp01(t / 0.32)) * ease(clamp01((1 - t) / 0.32)));
-  });
-  const points = widths.map((width, i) => besideRoad(PULL_OVER.distance + (i - count / 2) * STEP, width * 0.45));
+  const count = Math.round(LAY_BY_LENGTH / STEP);
+  const distances = Array.from({ length: count }, (_, i) => PULL_OVER.distance + (i - (count - 1) / 2) * STEP);
+  const widths = distances.map((distance) => LAY_BY_WIDTH * (0.15 + 0.85 * layByShape(distance)));
+  const points = distances.map((distance, i) => besideRoad(distance, widths[i]! * 0.45));
   return knife(rand, points, LAY_BY_WIDTH, PALETTE.gravel, PALETTE.gravelStreak, { widths, streakAmount: 0.55, thickness: 2.3, lump: 0.3, lip: 0.25, rag: 0.5, grain: 0.08 });
+}
+
+// ---------- the walls under the road ----------
+
+// The road is held up off the slope on stone walls, as the real one is, and from below the faces of those walls show
+// under every edge on the valley side: under each straight, and round the outside of a bend as it comes towards the
+// viewer. A face hangs straight down the canvas from the edge, this tall at the bottom of the canvas and smaller up
+// the slope, and narrows to nothing where the edge turns side-on.
+const FACE_HEIGHT = 13;
+// How far the top of a face reaches in under the road, so the asphalt laid over it leaves no gap.
+const TUCK = 1.4;
+
+interface Face {
+  points: Vec[];
+  widths: number[];
+  stones: number;
+}
+
+// The faces, and the lines of the parapets along the top of the walls, which carry on round the outside of each bend
+// past where its face turns out of sight.
+function buildWalls(): { faces: Face[]; parapets: Vec[][] } {
+  const faces: Face[] = [];
+  const parapets: Vec[][] = [];
+  for (const side of [1, -1] as const) {
+    // The road's edge on this side, out round the lay-by on the near side, where the wall holds up the gravel too.
+    const edge = resample(
+      ROAD.map((point, i) => {
+        const [tx, ty] = normalize(sub(ROAD[Math.min(ROAD.length - 1, i + 1)]!, ROAD[Math.max(0, i - 1)]!));
+        const out = roadWidth(point[1]) + (side === 1 ? LAY_BY_WIDTH * 1.3 * layByShape(i * STEP) : 0);
+        return add(point, scale([-ty * side, tx * side], out));
+      }),
+    );
+    const at = (i: number) => edge[Math.min(edge.length - 1, Math.max(0, i))]!;
+    const tangent = (i: number) => normalize(sub(at(i + 1), at(i - 1)));
+    let face: { points: Vec[]; widths: number[] } = { points: [], widths: [] };
+    let parapet: Vec[] = [];
+    const endFace = () => {
+      if (face.points.length >= 8) {
+        const middle = face.points[Math.floor(face.points.length / 2)]!;
+        faces.push({ ...face, stones: FACE_HEIGHT * perspective(middle[1]) * 0.3 });
+      }
+      face = { points: [], widths: [] };
+    };
+    const endParapet = () => {
+      if (parapet.length >= 8) parapets.push(parapet);
+      parapet = [];
+    };
+    edge.forEach((point, i) => {
+      const [tx, ty] = tangent(i);
+      // Not over the pass, where the road goes out of sight, nor far off the canvas.
+      const shown = point[1] > skyline(point[0]) + 14 && point[0] > -20 && point[0] < CANVAS.width + 20 && point[1] < CANVAS.height + 20;
+      // How squarely the edge faces down the canvas, towards the viewer: on this side, as much as the road runs across.
+      const facing = tx * side;
+      const size = perspective(point[1]);
+      const height = FACE_HEIGHT * size * smoothstep(0.25, 0.7, facing);
+      if (shown && height >= 0.4) {
+        const tuck = TUCK * size;
+        face.points.push(add(point, [0, (height - tuck) / 2]));
+        face.widths.push((height + tuck) / 2);
+      } else endFace();
+      // The outside of a bend, where the road turns away from this edge.
+      const [bx, by] = sub(tangent(i + 3), tangent(i - 3));
+      const outside = (-bx * ty + by * tx) * side < -0.02;
+      if (shown && (facing > 0.3 || (outside && facing > -0.6))) parapet.push(point);
+      else endParapet();
+    });
+    endFace();
+    endParapet();
+  }
+  // Up the road, the way the walls would be built.
+  const upTheRoad = (line: Vec[]) => onRoad(line[0]!).distance;
+  faces.sort((a, b) => upTheRoad(a.points) - upTheRoad(b.points));
+  parapets.sort((a, b) => upTheRoad(a) - upTheRoad(b));
+  return { faces, parapets };
+}
+
+const { faces: FACES, parapets: PARAPETS } = buildWalls();
+
+// Each face in stone, with a fine brush. The stones in it are its own, not the painting's, so adding the walls leaves
+// every other stroke of a painting where it was.
+function wallFaces(): Draft[] {
+  const rand = random(1830);
+  return FACES.map(({ points, widths, stones }) => ({
+    tool: 'liner',
+    points,
+    width: Math.max(...widths),
+    widths,
+    stones,
+    color: PALETTE.stone,
+    streak: PALETTE.stoneStreak,
+    streakAmount: 0.5,
+    // As thick as the road where it holds it up: the paver's load runs thinner towards the pass.
+    thickness: ROAD_THICKNESS * lerp(1.12, 0.8, onRoad(points[Math.floor(points.length / 2)]!).distance / ROAD_LENGTH),
+    rag: 0.35,
+    lip: 0.1,
+    cover: 0.9,
+    grain: 0.05,
+    lump: 0.15,
+    dry: 0,
+    front: 0,
+    pencil: false,
+    seed: rand() * 100,
+  }));
+}
+
+// A low parapet along the top of each wall, standing a little proud of the road, in stone blocks with every other one
+// whitewashed, as on the real pass. It narrows in at either end, where the brush lands and lifts.
+function parapets(): Draft[] {
+  const rand = random(1840);
+  return PARAPETS.map((points) => {
+    const middle = points[Math.floor(points.length / 2)]!;
+    const last = points.length - 1;
+    const widths = points.map((point, i) => {
+      const size = perspective(point[1]);
+      const ends = Math.min(1, (i * STEP) / (12 * size), ((last - i) * STEP) / (12 * size));
+      return 1.5 * size * (0.35 + 0.65 * ease(ends));
+    });
+    return {
+      tool: 'liner',
+      points,
+      width: Math.max(...widths),
+      widths,
+      blocks: 3.6 * perspective(middle[1]),
+      color: PALETTE.wall,
+      streak: PALETTE.wallCap,
+      streakAmount: 0.15,
+      thickness: 4.5,
+      rag: 0.5,
+      lip: 0.2,
+      cover: 0.3,
+      grain: 0.25,
+      lump: 0.6,
+      dry: 0,
+      front: 0.1,
+      pencil: false,
+      seed: rand() * 100,
+    };
+  });
 }
 
 function sketch(rand: () => number, line: Vec[]): Draft {
@@ -808,6 +929,8 @@ interface Slot {
 // How long the knife takes over the sky, the summits and the slopes, in seconds. Each painting has its own number of
 // strokes, and they share this time out between them, so the clock is the same whichever painting is on the easel.
 const KNIFE_TIME = { sky: 3.7, summits: 3.5, slopes: 9.3 } as const;
+// How long the brush takes over the faces of the walls under the road, and over the parapets along their tops.
+const WALL_TIME = { faces: 3.2, parapets: 2.6 } as const;
 
 // The clock: the steps, where the view goes, and a slot for each part of the painting. It doesn't depend on the
 // strokes, so the page knows it before a painting is composed.
@@ -821,6 +944,11 @@ function schedule() {
     const taken = { start: clock, end: clock + duration };
     clock += duration + gap;
     return taken;
+  };
+  // Strokes one after the other in `seconds`, each in time with its length.
+  const inTurn = (lengths: number[], seconds: number, each = 0.08, gap = 0.04) => {
+    const speed = lengths.reduce((sum, value) => sum + value, 0) / (seconds - lengths.length * each - (lengths.length - 1) * gap);
+    return lengths.map((value, index) => slot(each + value / speed, index === lengths.length - 1 ? 0 : gap));
   };
   // A pause while one tool is put down and the next picked up.
   const change = (seconds = 0.9) => {
@@ -842,13 +970,15 @@ function schedule() {
   steps.push({
     from: clock - 0.45,
     title: 'The road',
-    text: 'A tiny paver lays the asphalt in one go, in over the bottom edge, slowing for every bend and over the pass, with a roller behind it. Then a line of white for the walls on the outside of the bends, and gravel for a lay-by.',
+    text: 'Stone walls first, to hold the road up off the slope. Then a tiny paver lays the asphalt on top of them in one go, in over the bottom edge, slowing for every bend and over the pass, with a roller behind it. Gravel for a lay-by, and last a whitewashed parapet along the top of every wall.',
   });
+  const faces = inTurn(FACES.map((points) => polylineLength(points.points)), WALL_TIME.faces);
+  change(0.9);
   const paving = slot(9.5);
   change(1.2);
-  const walls = HAIRPINS.map(() => slot(0.17, 0.05));
-  change(0.5);
   const gravel = slot(0.5);
+  change(0.6);
+  const parapets = inTurn(PARAPETS.map(polylineLength), WALL_TIME.parapets);
   change(0.6);
 
   steps.push({ from: clock - 0.3, title: 'Miniatures', text: 'Last, with the finest brush: a rider on the climb, a green 911 pulled over in the lay-by with a pink gravel bike on its roof, and the hotels at the top of the pass.' });
@@ -865,7 +995,7 @@ function schedule() {
   views.push({ at: clock + 1.9, view: whole });
   clock += 2.4;
 
-  return { steps, views, duration: clock, slots: { sketch, sky, summits, slopes, paving, walls, gravel, miniatures } };
+  return { steps, views, duration: clock, slots: { sketch, sky, summits, slopes, faces, paving, parapets, gravel, miniatures } };
 }
 
 const SCHEDULE = schedule();
@@ -906,9 +1036,10 @@ export function compose(seed: number): Stroke[] {
   knives(summits, SLOTS.summits, 0.75, 0.45);
   knives(slopes, SLOTS.slopes, 0.8, 0.35);
 
+  wallFaces().forEach((draft, index) => paint(draft, SLOTS.faces[index]!));
   paint(paving(rand), SLOTS.paving);
-  wallStrokes(rand).forEach((draft, index) => paint(draft, SLOTS.walls[index]!));
   paint(layBy(rand), SLOTS.gravel);
+  parapets().forEach((draft, index) => paint(draft, SLOTS.parapets[index]!));
 
   MINIATURES.forEach(({ sprite, at, angle, scale }, index) => {
     strokes.push({ type: 'miniature', tool: 'detail', sprite, at, angle, scale, seed: rand() * 100, ...SLOTS.miniatures[index]! });

@@ -100,8 +100,8 @@ function strokeVertices(stroke: PaintStroke): number[] {
     const previous = line[Math.max(0, index - 1)]!;
     const next = line[Math.min(line.length - 1, index + 1)]!;
     const [tx, ty] = direction([previous.x, previous.y], [next.x, next.y]);
-    const nx = -ty * point.w * REACH;
-    const ny = tx * point.w * REACH;
+    // A wall's face hangs straight down the canvas, its top on the -REACH side.
+    const [nx, ny] = stroke.stones ? [0, point.w * REACH] : [-ty * point.w * REACH, tx * point.w * REACH];
     out.push(point.x + nx, point.y + ny, point.s, REACH, point.w, point.x - nx, point.y - ny, point.s, -REACH, point.w);
   });
   return out;
@@ -267,6 +267,8 @@ export function createPainting(canvas: HTMLCanvasElement, tools: SVGSVGElement, 
       gl!.uniform1f(at('u_heightScale'), heightScale);
       gl!.uniform4f(at('u_shape'), stroke.rag, stroke.lip, stroke.cover, stroke.grain);
       gl!.uniform4f(at('u_end'), stroke.lump, stroke.dry, stroke.front, stroke.pencil ? 1 : 0);
+      gl!.uniform1f(at('u_stones'), stroke.stones ?? 0);
+      gl!.uniform1f(at('u_blocks'), stroke.blocks ?? 0);
       gl!.bindVertexArray(strokeArray);
       gl!.drawArrays(gl!.TRIANGLE_STRIP, mesh.first, mesh.count);
     } else {

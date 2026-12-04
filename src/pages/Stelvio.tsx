@@ -100,7 +100,7 @@ export default function Stelvio() {
                     className="painting__gl"
                     ref={host}
                     role="img"
-                    aria-label="A mountain pass in thick paint: two snowy summits against a blue sky, grey scree and green meadows below them, and a charcoal road climbing in hairpin bends to the hotels in the saddle, with a cyclist on it and a green 911 pulled over in a lay-by, a pink bike on its roof."
+                    aria-label="A mountain pass in thick paint: two snowy summits against a blue sky, grey scree and green meadows below them, and a charcoal road climbing in hairpin bends to the hotels in the saddle, held up off the slope on stone walls, with a cyclist on it and a green 911 pulled over in a lay-by, a pink bike on its roof."
                   />
                   {status === 'loading' && <p className="painting__status">Priming the canvas…</p>}
                   {status === 'failed' && <p className="painting__status">The painting needs WebGL 2, which this browser has switched off or doesn’t support.</p>}

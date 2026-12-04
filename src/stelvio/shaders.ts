@@ -79,8 +79,37 @@ uniform float u_heightScale;
 uniform vec4 u_shape;
 // lump, dry, front, pencil
 uniform vec4 u_end;
+// How high the stones are in a wall's face, or 0 for paint laid flat.
+uniform float u_stones;
+// How long the blocks of a parapet are, or 0 for paint laid in one piece.
+uniform float u_blocks;
 layout(location = 0) out vec4 o_color;
 layout(location = 1) out vec4 o_height;
+
+// Rubble walling: rough courses about a stone high, of stones of uneven length and height with rounded corners,
+// measured in stone heights. Gives how far it is to the mortar around the stone, in stone heights, and a number for
+// the stone.
+vec2 walling(vec2 p) {
+  // The courses wander, laid by hand.
+  float y = p.y + 0.2 * (vnoise(vec2(p.x * 0.5, 2.0)) - 0.5);
+  float course = floor(y);
+  float up = fract(y);
+  // Along the course in stone lengths, each course started at its own place, and every joint moved.
+  float stretch = 1.3 + 0.7 * hash12(vec2(course, 5.0));
+  float x = p.x / stretch + hash12(vec2(course, 3.0)) * 9.0;
+  float k = floor(x);
+  float joint = k + (hash12(vec2(course, k)) - 0.5) * 0.7;
+  float left = x < joint ? k - 1.0 + (hash12(vec2(course, k - 1.0)) - 0.5) * 0.7 : joint;
+  float right = x < joint ? joint : k + 1.0 + (hash12(vec2(course, k + 1.0)) - 0.5) * 0.7;
+  float id = hash12(vec2(course, left * 7.0));
+  // Each stone sits a little high or low in its course, and some are smaller than the course.
+  float top = 0.04 + 0.16 * hash12(vec2(id, 1.0));
+  float bottom = 0.04 + 0.16 * hash12(vec2(id, 2.0));
+  vec2 inside = vec2(min(x - left, right - x) * stretch, min(up - bottom, 1.0 - top - up));
+  float corner = 0.32;
+  float d = inside.x < corner && inside.y < corner ? corner - length(vec2(corner) - inside) : min(inside.x, inside.y);
+  return vec2(d, id);
+}
 
 void main() {
   float s = v_sv.x;
@@ -119,8 +148,9 @@ void main() {
   }
 
   float t = clamp(s / u_length, 0.0, 1.0);
-  // Thick where the tool landed with a full load, thinner as it runs out.
-  float thick = u_thickness * mix(1.12, 0.8, t);
+  // Thick where the tool landed with a full load, thinner as it runs out. A wall's face is built, not spread, and
+  // stays as thick all along.
+  float thick = u_stones > 0.0 ? u_thickness : u_thickness * mix(1.12, 0.8, t);
   // Paint has rounded shoulders, and is pushed up into ridges just inside each edge.
   float shoulder = smoothstep(0.0, min(2.4, w * 0.3), inside);
   float lipAt = min(2.8, w * 0.28);
@@ -159,6 +189,32 @@ void main() {
   float band = fbm(vec2(x * 0.05 + seed * 13.0, s * 0.0035 + seed * 0.7));
   color = mix(color, u_streak, smoothstep(0.5, 0.72, band) * u_streakAmount);
   color *= 0.97 + 0.1 * (grooves - 0.5);
+
+  if (u_stones > 0.0) {
+    // The face leans back a little from the slope up to the road: thickest along its top, under the asphalt, so it
+    // turns away from the light, and still standing above the grass at its foot, so it throws a shadow down the slope.
+    h = max(0.0, h - shoulder * 0.2 * (v + 1.0) * w);
+    // The stones, set in the canvas rather than along the stroke so the courses stay level, each a shade of its own
+    // and standing a little proud of the mortar. Too small to make out, they blend into an even stone colour.
+    vec2 stone = walling(v_pos / u_stones);
+    float seen = smoothstep(2.0, 6.0, u_stones * u_pxPerUnit);
+    float mortar = (1.0 - smoothstep(0.0, 0.08, stone.x)) * seen;
+    color *= mix(1.0, 0.78 + 0.38 * stone.y, seen) * (1.0 - 0.45 * mortar);
+    // Darker towards its foot, where the grass crowds it and less of the sky's light gets in.
+    color *= mix(1.0, 0.78, smoothstep(0.15, 1.0, (v + 1.0) * 0.5));
+    h += shoulder * seen * (0.3 * smoothstep(0.0, 0.35, stone.x) - mortar * 0.3) * min(1.0, u_stones * 0.4);
+  }
+
+  if (u_blocks > 0.0) {
+    // Every other block whitewashed, the rest left in stone, with a joint pressed in between each.
+    float along = s / u_blocks;
+    float block = floor(along);
+    float stone = mod(block, 2.0);
+    color = mix(color, u_streak * (0.9 + 0.2 * hash12(vec2(block, seed))), stone);
+    float joint = 1.0 - smoothstep(0.0, max(0.3, 0.8 * px), min(fract(along), 1.0 - fract(along)) * u_blocks);
+    color *= 1.0 - 0.4 * joint;
+    h -= shoulder * joint * 0.8;
+  }
 
   o_color = vec4(color * cover, cover);
   // New paint covers what is beneath it, but not entirely: some of the old relief still shows through.

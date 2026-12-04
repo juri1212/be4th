@@ -1,0 +1,753 @@
+/* The Stelvio template: the painting on an easel with the lines over it and the stroke on it beside, then the order
+   of work, the paint and the figures, and the sheets that only print. */
+
+.template {
+  --primer: #f1efe8;
+  --easel-height: clamp(480px, calc(100svh - 132px), 940px);
+  padding-bottom: 96px;
+}
+
+/* ========== INTRO ========== */
+
+.template__intro {
+  max-width: 46rem;
+  padding: 8px 0 36px;
+}
+
+.template__intro .back {
+  margin-bottom: 28px;
+}
+
+.template__intro h1 {
+  font-size: clamp(3rem, 6vw, 5rem);
+  line-height: 0.95;
+}
+
+.template .template__intro .lede {
+  margin-top: 18px;
+  font-size: 1.0625rem;
+  color: var(--muted);
+}
+
+.template__choice {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: end;
+  gap: 14px 20px;
+  margin-top: 28px;
+}
+
+.template__choice label {
+  display: grid;
+  gap: 6px;
+  font-size: 13px;
+  color: var(--faint);
+}
+
+.template input[type='number'],
+.template select {
+  height: 38px;
+  padding: 0 12px;
+  border: 1px solid var(--hairline-strong);
+  border-radius: 8px;
+  background: var(--surface);
+  color: var(--text);
+  font: 550 14px/1 var(--sans);
+}
+
+.template input[type='number'] {
+  width: 7.5rem;
+  font-variant-numeric: tabular-nums;
+}
+
+.template input[type='number']:focus-visible,
+.template select:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+
+.template .button:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+
+.template .button:disabled:hover {
+  border-color: var(--hairline-strong);
+  color: var(--text);
+}
+
+/* ========== THE EASEL ========== */
+
+.template__bench {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: clamp(28px, 4vw, 64px);
+  align-items: start;
+}
+
+.template__easel {
+  position: relative;
+  height: var(--easel-height);
+  aspect-ratio: 4 / 5;
+  overflow: hidden;
+  background: var(--primer);
+  box-shadow:
+    0 0 0 1px rgb(0 0 0 / 0.4),
+    14px 20px 40px rgb(0 0 0 / 0.45);
+  /* What the lines and numbers are drawn in, set for what is under them. */
+  color: #26262b;
+  --halo: rgb(255 255 255 / 0.85);
+}
+
+.template__easel--painting {
+  color: #fff;
+  --halo: rgb(10 10 12 / 0.75);
+}
+
+.template__gl,
+.template__gl canvas,
+.template__layers {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+}
+
+.template__gl canvas {
+  display: block;
+}
+
+.template__easel:not(.template__easel--painting) .template__gl {
+  visibility: hidden;
+}
+
+.template__layers text {
+  stroke: var(--halo);
+  stroke-width: 2.5px;
+  paint-order: stroke;
+  stroke-linejoin: round;
+}
+
+/* Over the paint, the lines need a dark edge to stand out against the light parts. */
+.template__easel--painting .template__layers :is(path, rect) {
+  filter: drop-shadow(0 0 1px rgb(0 0 0 / 0.9));
+}
+
+.template__status {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  padding: 32px;
+  font-size: 14px;
+  text-align: center;
+  color: #5f5e5a;
+}
+
+/* Full screen, for a projector or a tablet: the canvas as large as it goes, and on a blank canvas white lines on
+   black, so only the lines throw light. */
+.template__easel:fullscreen {
+  width: auto;
+  height: 100vh;
+  margin: auto;
+  box-shadow: none;
+}
+
+.template__easel::backdrop {
+  background: #000;
+}
+
+.template__easel--blank:fullscreen {
+  background: #000;
+  color: #fff;
+  --halo: rgb(0 0 0 / 0.85);
+}
+
+/* ========== THE PANEL ========== */
+
+.template__panel {
+  display: grid;
+  gap: 20px;
+  max-width: 30rem;
+}
+
+.template__view {
+  display: grid;
+  gap: 8px;
+}
+
+.template__segments {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px;
+  padding: 3px;
+  border: 1px solid var(--hairline);
+  border-radius: 999px;
+  width: fit-content;
+}
+
+.template__segments button {
+  padding: 7px 14px;
+  border-radius: 999px;
+  font: 550 13px/1 var(--sans);
+  color: var(--muted);
+  transition:
+    color 0.2s ease,
+    background 0.2s ease;
+}
+
+.template__segments button:hover {
+  color: var(--text);
+}
+
+.template__segments button[aria-pressed='true'] {
+  background: var(--surface-raised);
+  color: var(--text);
+}
+
+.template__stepper {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  margin-top: 8px;
+}
+
+.template__stepper .button {
+  padding: 11px;
+}
+
+.template__stepper .icon {
+  width: 14px;
+  height: 14px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.5;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.template__stepper p {
+  flex: 1;
+  font-family: var(--display);
+  font-stretch: var(--condensed);
+  font-size: 1.375rem;
+  font-weight: 500;
+  color: var(--faint);
+  text-align: center;
+  font-variant-numeric: tabular-nums;
+}
+
+.template__stepper strong {
+  font-weight: 700;
+  color: var(--text);
+}
+
+.template__scrubber {
+  display: block;
+  width: 100%;
+  height: 20px;
+  margin-top: -6px;
+  background: none;
+  appearance: none;
+  cursor: pointer;
+}
+
+.template__scrubber::-webkit-slider-runnable-track {
+  height: 2px;
+  border-radius: 2px;
+  background: linear-gradient(to right, var(--accent) calc(var(--progress) * 100%), var(--hairline-strong) 0);
+}
+
+.template__scrubber::-moz-range-track {
+  height: 2px;
+  border-radius: 2px;
+  background: linear-gradient(to right, var(--accent) calc(var(--progress) * 100%), var(--hairline-strong) 0);
+}
+
+.template__scrubber::-webkit-slider-thumb {
+  appearance: none;
+  width: 14px;
+  height: 14px;
+  margin-top: -6px;
+  border: 0;
+  border-radius: 50%;
+  background: var(--accent-bright);
+}
+
+.template__scrubber::-moz-range-thumb {
+  width: 14px;
+  height: 14px;
+  border: 0;
+  border-radius: 50%;
+  background: var(--accent-bright);
+}
+
+/* The stroke on the easel. */
+.template__card {
+  display: grid;
+  gap: 14px;
+  padding: 20px 22px;
+  border: 1px solid var(--hairline);
+  border-radius: 14px;
+  background: var(--surface);
+  color: var(--muted);
+}
+
+.template__card .button {
+  justify-self: start;
+}
+
+.template__card .button .icon {
+  width: 12px;
+  height: 12px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.6;
+}
+
+.template__card-title {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 12px;
+  font-family: var(--display);
+  font-stretch: var(--condensed);
+  font-size: 1.5rem;
+  font-weight: 650;
+  line-height: 1.1;
+  color: var(--text);
+}
+
+.template__card-title span {
+  font-size: 1rem;
+  font-weight: 500;
+  color: var(--faint);
+  font-variant-numeric: tabular-nums;
+}
+
+.template__card strong {
+  color: var(--text);
+}
+
+.template__colour {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.template__colour > span {
+  flex: none;
+  width: 44px;
+  height: 44px;
+  border-radius: 8px;
+  box-shadow: inset 0 0 0 1px rgb(255 255 255 / 0.12);
+}
+
+.template__colour > span.is-streak {
+  width: 18px;
+}
+
+.template__colour p {
+  margin-left: 8px;
+  font-family: var(--mono);
+  font-size: 13px;
+  line-height: 1.5;
+}
+
+.template__colour strong {
+  font-family: var(--sans);
+  font-size: 15px;
+}
+
+.template dl {
+  display: grid;
+  grid-template-columns: max-content minmax(0, 1fr);
+  gap: 6px 16px;
+  font-size: 14px;
+}
+
+.template dt {
+  color: var(--faint);
+}
+
+.template dd {
+  color: var(--text);
+  font-variant-numeric: tabular-nums;
+}
+
+.template__how {
+  padding-top: 12px;
+  border-top: 1px solid var(--hairline);
+  font-size: 14px;
+  text-wrap: pretty;
+}
+
+/* The parts, to jump between. */
+.template__parts {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  column-gap: 20px;
+  list-style: none;
+}
+
+.template__parts li {
+  border-top: 1px solid var(--hairline);
+}
+
+.template__parts button {
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+  width: 100%;
+  padding: 9px 0;
+  font-family: var(--display);
+  font-stretch: var(--condensed);
+  font-size: 1.125rem;
+  font-weight: 600;
+  color: var(--faint);
+  text-align: left;
+  transition: color 0.2s ease;
+}
+
+.template__parts button:hover:not(:disabled),
+.template__parts li[aria-current] button {
+  color: var(--text);
+}
+
+.template__parts .is-done button {
+  color: var(--muted);
+}
+
+.template__number {
+  min-width: 1.4em;
+  font-size: 0.85rem;
+  font-weight: 650;
+}
+
+.template__parts li[aria-current] .template__number {
+  color: var(--accent);
+}
+
+.template__count {
+  margin-left: auto;
+  font-size: 0.85rem;
+  font-weight: 500;
+  color: var(--faint);
+}
+
+/* ========== THE SECTIONS ========== */
+
+.template__section {
+  padding-top: 72px;
+}
+
+.template__section h2 {
+  font-size: clamp(2rem, 3.4vw, 2.75rem);
+  line-height: 1;
+}
+
+.template__section h3 {
+  font-family: var(--display);
+  font-stretch: var(--condensed);
+  font-size: 1.375rem;
+  font-weight: 650;
+  line-height: 1.1;
+}
+
+.template__section p {
+  color: var(--muted);
+  text-wrap: pretty;
+}
+
+.template__note {
+  max-width: 46rem;
+  margin-top: 16px;
+}
+
+.template__note strong {
+  color: var(--text);
+}
+
+.template__steps,
+.template__paints,
+.template__figures {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 17rem), 1fr));
+  gap: 32px 36px;
+  margin-top: 32px;
+  list-style: none;
+}
+
+.template__steps li,
+.template__paints li,
+.template__figures li {
+  display: grid;
+  align-content: start;
+  gap: 8px;
+  padding-top: 16px;
+  border-top: 1px solid var(--hairline-strong);
+  break-inside: avoid;
+}
+
+.template__steps h3 {
+  display: flex;
+  gap: 10px;
+}
+
+.template__steps h3 span {
+  color: var(--accent);
+}
+
+.template__facts {
+  font-size: 14px;
+}
+
+.template__section .template__facts {
+  color: var(--text);
+}
+
+.template__swatches {
+  display: flex;
+  height: 40px;
+  margin-bottom: 6px;
+  overflow: hidden;
+  border-radius: 8px;
+  box-shadow: inset 0 0 0 1px rgb(255 255 255 / 0.1);
+}
+
+.template__swatches span {
+  flex: 3;
+}
+
+.template__swatches .is-streak {
+  flex: 1;
+}
+
+.template__amount {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 12px;
+  font-family: var(--display);
+  font-stretch: var(--condensed);
+  font-size: 1.25rem;
+  font-weight: 650;
+}
+
+.template__section .template__amount {
+  color: var(--text);
+}
+
+.template__amount span {
+  font-family: var(--sans);
+  font-stretch: 100%;
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--faint);
+}
+
+.template__paints li > p:not(.template__amount):not(.template__hex) {
+  font-size: 14px;
+}
+
+.template__hex {
+  font-family: var(--mono);
+  font-size: 12px;
+  word-spacing: 4px;
+}
+
+.template__section .template__hex {
+  color: var(--faint);
+}
+
+/* The drawing is set inside the box rather than sizing it, so every box is as wide as its column. */
+.template__figure {
+  position: relative;
+  aspect-ratio: 16 / 9;
+  margin-bottom: 6px;
+  border-radius: 10px;
+}
+
+.template__figure img {
+  position: absolute;
+  inset: 16px;
+  width: calc(100% - 32px);
+  height: calc(100% - 32px);
+  object-fit: contain;
+}
+
+.template__figures p {
+  font-size: 14px;
+}
+
+.template__ways {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 15rem), 1fr));
+  gap: 32px 36px;
+  margin-top: 32px;
+}
+
+.template__ways > div {
+  display: grid;
+  align-content: start;
+  gap: 10px;
+  padding-top: 16px;
+  border-top: 1px solid var(--hairline-strong);
+}
+
+.template__ways p {
+  font-size: 14px;
+}
+
+.template__actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  margin-top: 6px;
+}
+
+.template__credit {
+  max-width: 44rem;
+  padding-top: 56px;
+  font-size: 14px;
+  color: var(--faint);
+}
+
+.template__credit a {
+  color: var(--muted);
+  text-underline-offset: 3px;
+}
+
+/* Only for printing, or for the file to download. */
+.template__overview,
+.template__sheets,
+.template__file {
+  display: none;
+}
+
+/* ========== SMALLER SCREENS ========== */
+
+@media (max-width: 900px) {
+  .template__bench {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .template__easel {
+    justify-self: center;
+    width: min(100%, 36rem);
+    height: auto;
+  }
+
+  .template__panel {
+    max-width: 36rem;
+    justify-self: center;
+    width: 100%;
+  }
+}
+
+/* ========== PRINT ========== */
+
+/* On paper: the overview, the order of work, the paint and the figures on white, then the guide lines at full size,
+   a sheet to a page. */
+@media print {
+  :root {
+    --bg: #fff;
+    --surface: #fff;
+    --text: #111;
+    --muted: #333;
+    --faint: #666;
+    --hairline: #ddd;
+    --hairline-strong: #bbb;
+    --accent: #b0463a;
+    color-scheme: light;
+  }
+
+  html,
+  body {
+    background: #fff !important;
+  }
+
+  * {
+    print-color-adjust: exact;
+    -webkit-print-color-adjust: exact;
+  }
+
+  .site {
+    width: auto;
+  }
+
+  .skip-link,
+  .site-header,
+  .site-footer,
+  .back,
+  .template__choice,
+  .template__bench,
+  .template__transfer {
+    display: none !important;
+  }
+
+  .template {
+    padding: 0;
+  }
+
+  .template__intro {
+    padding: 0 0 16px;
+  }
+
+  .template__intro h1 {
+    font-size: 32pt;
+  }
+
+  .template__overview {
+    display: block;
+    break-after: page;
+  }
+
+  .template__overview svg {
+    display: block;
+    width: 150mm;
+    height: auto;
+    margin: 4mm 0;
+  }
+
+  .template__overview figcaption {
+    font-size: 10pt;
+    color: var(--muted);
+  }
+
+  .template__section {
+    padding-top: 0;
+    break-before: page;
+  }
+
+  .template__steps,
+  .template__paints,
+  .template__figures {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 6mm 6mm;
+    margin-top: 6mm;
+  }
+
+  .template__section p:not(.template__amount),
+  .template__steps p {
+    font-size: 9pt;
+  }
+
+  .template__amount {
+    font-size: 14pt;
+  }
+
+  .template__credit {
+    padding-top: 8mm;
+    font-size: 8pt;
+  }
+
+  .template__sheets {
+    display: block;
+  }
+
+  .template__sheet {
+    display: block;
+    break-before: page;
+  }
+}

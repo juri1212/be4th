@@ -292,6 +292,10 @@
   color: var(--muted);
 }
 
+.easel__template {
+  margin-top: 18px;
+}
+
 /* ========== FACTS ========== */
 
 .facts {

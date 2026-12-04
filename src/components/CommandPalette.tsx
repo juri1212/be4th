@@ -18,6 +18,7 @@ const ITEMS: PaletteItem[] = [
   { group: 'Pages', label: 'Contact', href: '/#contact', keywords: 'get in touch reach email' },
   { group: 'Pages', label: 'Loading up', href: '/garage/', keywords: 'garage 911 porsche bike rose backroad roof rack 3d' },
   { group: 'Pages', label: 'Stelvio', href: '/stelvio/', keywords: 'painting paint impasto bronkhorst pass hairpins alps road' },
+  { group: 'Pages', label: 'Paint the Stelvio', href: '/stelvio/template/', keywords: 'template painting by hand canvas strokes palette knife grid print acrylic' },
   { group: 'Pages', label: 'Adventskalender', href: '/adventskalender/', keywords: 'advent calendar christmas weihnachten december dezember bocholt rathaus town hall' },
   { group: 'Pages', label: 'Imprint', href: '/imprint/', keywords: 'impressum legal notice contact' },
   { group: 'Pages', label: 'Privacy', href: '/privacy/', keywords: 'privacy policy gdpr datenschutz' },

@@ -15,12 +15,21 @@ export interface PaintingEvents {
   onState(state: PaintingState): void;
 }
 
+export interface PaintingOptions {
+  // The tools to move over the canvas while it is painted. Without them the paint goes on by itself.
+  tools?: SVGSVGElement;
+  // Keeps the whole canvas in view, rather than going in close for the figures.
+  whole?: boolean;
+}
+
 export interface Painting {
   readonly seed: number;
   readonly duration: number;
   play(): void;
   pause(): void;
   seek(time: number): void;
+  // The canvas as it is now, as a PNG.
+  snapshot(): Promise<Blob>;
   dispose(): void;
 }
 
@@ -130,10 +139,81 @@ function strokeVertices(stroke: PaintStroke): number[] {
 
 const sameView = (a: View | null, b: View) => a !== null && a.x === b.x && a.y === b.y && a.zoom === b.zoom;
 
+const WHOLE: View = { x: CANVAS.width / 2, y: CANVAS.height / 2, zoom: 1 };
+
 const TOOL_SYMBOL: Record<ToolPose['tool'], string> = { pencil: 'pencil', knife: 'knife', paver: 'paver', liner: 'detail', detail: 'detail' };
 
+const viewUniform = (view: View) => [view.x, view.y, CANVAS.width / 2 / view.zoom, CANVAS.height / 2 / view.zoom] as const;
+
+// The painter's tools over the canvas, drawn in SVG in the canvas's own units: where they are at `now()`, for the
+// part of the canvas in view.
+function toolsOver(tools: SVGSVGElement, strokes: Stroke[], now: () => number) {
+  const toolUse = tools.querySelector<SVGUseElement>('[data-tool]')!;
+  const shadowUse = tools.querySelector<SVGUseElement>('[data-shadow]')!;
+  const [rollerShadow, paverShadow] = [...tools.querySelectorAll<SVGUseElement>('[data-vehicle-shadow]')];
+  const [rollerUse, paverUse] = [...tools.querySelectorAll<SVGUseElement>('[data-vehicle]')];
+  const vehicles = [rollerShadow!, paverShadow!, rollerUse!, paverUse!];
+  const paintMarks = [...tools.querySelectorAll<SVGElement>('[data-paint]')];
+  let shownColor = '';
+  let shownView: View | null = null;
+
+  const show = (elements: SVGElement[], shown: boolean) => elements.forEach((element) => (element.style.display = shown ? '' : 'none'));
+  const degrees = (radians: number) => (radians * 180) / Math.PI;
+
+  // The paver and the roller sit on the canvas, so their shadows fall close by.
+  function placeVehicles(pose: ToolPose) {
+    const scale = `scale(${pose.size})`;
+    const drop = 0.9 + pose.size * 0.06;
+    const paver = `rotate(${degrees(pose.angle)}) ${scale}`;
+    paverUse!.setAttribute('transform', `translate(${pose.x} ${pose.y}) ${paver}`);
+    paverShadow!.setAttribute('transform', `translate(${pose.x + drop} ${pose.y + drop * 1.1}) ${paver}`);
+    const roller = pose.roller!;
+    const rolling = `rotate(${degrees(roller.angle)}) ${scale}`;
+    rollerUse!.setAttribute('transform', `translate(${roller.x} ${roller.y}) ${rolling}`);
+    rollerShadow!.setAttribute('transform', `translate(${roller.x + drop} ${roller.y + drop * 1.1}) ${rolling}`);
+  }
+
+  function placeTool(view: View) {
+    if (!sameView(shownView, view)) {
+      const [x, y, halfWidth, halfHeight] = viewUniform(view);
+      tools.setAttribute('viewBox', `${x - halfWidth} ${y - halfHeight} ${halfWidth * 2} ${halfHeight * 2}`);
+      shownView = view;
+    }
+    const pose = toolAt(strokes, now());
+    const paving = pose?.tool === 'paver';
+    show(vehicles, paving);
+    show([toolUse, shadowUse], pose !== null && !paving);
+    if (!pose) return;
+    const color = `rgb(${pose.color.map((value) => Math.round(value * 255)).join(' ')})`;
+    if (color !== shownColor) {
+      paintMarks.forEach((mark) => (mark.style.fill = color));
+      shownColor = color;
+    }
+    if (paving) {
+      placeVehicles(pose);
+      return;
+    }
+    const href = `#stelvio-${TOOL_SYMBOL[pose.tool]}`;
+    if (toolUse.getAttribute('href') !== href) {
+      toolUse.setAttribute('href', href);
+      shadowUse.setAttribute('href', href);
+    }
+    // The knife turns with the stroke; the pencil and the fine brush stay at the angle the hand holds them.
+    const turns = pose.tool === 'knife';
+    const size = turns ? pose.size : 1;
+    const grow = 1 + pose.lift * 0.08;
+    const shape = turns ? `rotate(${degrees(pose.angle)}) scale(${size * grow} ${(pose.flip ? -1 : 1) * size * grow})` : `scale(${grow})`;
+    const drop = 1.5 + pose.lift * 10 + (turns ? size * 0.05 : 2);
+    toolUse.setAttribute('transform', `translate(${pose.x} ${pose.y}) ${shape}`);
+    shadowUse.setAttribute('transform', `translate(${pose.x + drop} ${pose.y + drop * 1.1}) ${shape}`);
+    shadowUse.style.opacity = String(0.34 - pose.lift * 0.12);
+  }
+
+  return placeTool;
+}
+
 // Paints the painting `compose` makes from `seed`.
-export function createPainting(canvas: HTMLCanvasElement, tools: SVGSVGElement, seed: number, events: PaintingEvents): Painting {
+export function createPainting(canvas: HTMLCanvasElement, seed: number, events: PaintingEvents, { tools, whole = false }: PaintingOptions = {}): Painting {
   const gl = canvas.getContext('webgl2', { alpha: false, antialias: false, depth: false, stencil: false, powerPreference: 'high-performance' });
   if (!gl) throw new Error('WebGL 2 is not available');
   // Heights want a float target. Where there isn't one, they are scaled into 8 bits, which shows a little banding.
@@ -256,8 +336,6 @@ export function createPainting(canvas: HTMLCanvasElement, tools: SVGSVGElement, 
     draw();
   }
 
-  const viewUniform = (view: View) => [view.x, view.y, CANVAS.width / 2 / view.zoom, CANVAS.height / 2 / view.zoom] as const;
-
   function clear(into: Target) {
     gl!.bindFramebuffer(gl!.FRAMEBUFFER, into.framebuffer);
     gl!.viewport(0, 0, width, height);
@@ -345,7 +423,7 @@ export function createPainting(canvas: HTMLCanvasElement, tools: SVGSVGElement, 
 
   function draw() {
     if (!kept || !working || disposed) return;
-    const view = viewAt(time);
+    const view = whole ? WHOLE : viewAt(time);
     keep(view);
     const active = strokes.filter((stroke) => stroke.start <= time && time < stroke.end);
     let source = kept;
@@ -373,71 +451,11 @@ export function createPainting(canvas: HTMLCanvasElement, tools: SVGSVGElement, 
     gl!.drawArrays(gl!.TRIANGLE_STRIP, 0, 4);
     gl!.bindVertexArray(null);
 
-    placeTool(view);
+    placeTool?.(view);
     events.onTime(time, stepAt(time));
   }
 
-  // ----- the tool over the canvas, drawn in SVG in the canvas's own units -----
-  const toolUse = tools.querySelector<SVGUseElement>('[data-tool]')!;
-  const shadowUse = tools.querySelector<SVGUseElement>('[data-shadow]')!;
-  const [rollerShadow, paverShadow] = [...tools.querySelectorAll<SVGUseElement>('[data-vehicle-shadow]')];
-  const [rollerUse, paverUse] = [...tools.querySelectorAll<SVGUseElement>('[data-vehicle]')];
-  const vehicles = [rollerShadow!, paverShadow!, rollerUse!, paverUse!];
-  const paintMarks = [...tools.querySelectorAll<SVGElement>('[data-paint]')];
-  let shownColor = '';
-  let shownView: View | null = null;
-
-  const show = (elements: SVGElement[], shown: boolean) => elements.forEach((element) => (element.style.display = shown ? '' : 'none'));
-  const degrees = (radians: number) => (radians * 180) / Math.PI;
-
-  // The paver and the roller sit on the canvas, so their shadows fall close by.
-  function placeVehicles(pose: ToolPose) {
-    const scale = `scale(${pose.size})`;
-    const drop = 0.9 + pose.size * 0.06;
-    const paver = `rotate(${degrees(pose.angle)}) ${scale}`;
-    paverUse!.setAttribute('transform', `translate(${pose.x} ${pose.y}) ${paver}`);
-    paverShadow!.setAttribute('transform', `translate(${pose.x + drop} ${pose.y + drop * 1.1}) ${paver}`);
-    const roller = pose.roller!;
-    const rolling = `rotate(${degrees(roller.angle)}) ${scale}`;
-    rollerUse!.setAttribute('transform', `translate(${roller.x} ${roller.y}) ${rolling}`);
-    rollerShadow!.setAttribute('transform', `translate(${roller.x + drop} ${roller.y + drop * 1.1}) ${rolling}`);
-  }
-
-  function placeTool(view: View) {
-    if (!sameView(shownView, view)) {
-      const [x, y, halfWidth, halfHeight] = viewUniform(view);
-      tools.setAttribute('viewBox', `${x - halfWidth} ${y - halfHeight} ${halfWidth * 2} ${halfHeight * 2}`);
-      shownView = view;
-    }
-    const pose = toolAt(strokes, time);
-    const paving = pose?.tool === 'paver';
-    show(vehicles, paving);
-    show([toolUse, shadowUse], pose !== null && !paving);
-    if (!pose) return;
-    const color = `rgb(${pose.color.map((value) => Math.round(value * 255)).join(' ')})`;
-    if (color !== shownColor) {
-      paintMarks.forEach((mark) => (mark.style.fill = color));
-      shownColor = color;
-    }
-    if (paving) {
-      placeVehicles(pose);
-      return;
-    }
-    const href = `#stelvio-${TOOL_SYMBOL[pose.tool]}`;
-    if (toolUse.getAttribute('href') !== href) {
-      toolUse.setAttribute('href', href);
-      shadowUse.setAttribute('href', href);
-    }
-    // The knife turns with the stroke; the pencil and the fine brush stay at the angle the hand holds them.
-    const turns = pose.tool === 'knife';
-    const size = turns ? pose.size : 1;
-    const grow = 1 + pose.lift * 0.08;
-    const shape = turns ? `rotate(${degrees(pose.angle)}) scale(${size * grow} ${(pose.flip ? -1 : 1) * size * grow})` : `scale(${grow})`;
-    const drop = 1.5 + pose.lift * 10 + (turns ? size * 0.05 : 2);
-    toolUse.setAttribute('transform', `translate(${pose.x} ${pose.y}) ${shape}`);
-    shadowUse.setAttribute('transform', `translate(${pose.x + drop} ${pose.y + drop * 1.1}) ${shape}`);
-    shadowUse.style.opacity = String(0.34 - pose.lift * 0.12);
-  }
+  const placeTool = tools && toolsOver(tools, strokes, () => time);
 
   // ----- the clock -----
   function tick(now: number) {
@@ -476,6 +494,11 @@ export function createPainting(canvas: HTMLCanvasElement, tools: SVGSVGElement, 
     seek(to: number) {
       time = Math.min(DURATION, Math.max(0, to));
       draw();
+    },
+    snapshot() {
+      // Drawn again first: the canvas keeps what was drawn only until the frame is shown.
+      draw();
+      return new Promise((resolve, reject) => canvas.toBlob((blob) => (blob ? resolve(blob) : reject(new Error('The canvas could not be saved'))), 'image/png'));
     },
     dispose() {
       disposed = true;

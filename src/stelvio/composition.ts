@@ -6,9 +6,12 @@ export const CANVAS = { width: 800, height: 1000 } as const;
 export type Vec = readonly [number, number];
 export type RGB = readonly [number, number, number];
 export type Tool = 'pencil' | 'knife' | 'paver' | 'liner' | 'detail';
+// The parts of the painting, in the order they go on.
+export type Part = 'sketch' | 'sky' | 'summits' | 'scree' | 'meadows' | 'light' | 'walls' | 'road' | 'lay-by' | 'parapets' | 'figures';
 
 export interface PaintStroke {
   type: 'paint';
+  part: Part;
   tool: Tool;
   // The centreline, STEP apart, from where the tool lands to where it lifts.
   points: Vec[];
@@ -62,6 +65,7 @@ export const CAR_STANDS = 9.9;
 // The tiny figures, painted last with a fine brush, like the ones in Werner Bronkhorst's paintings.
 export interface Miniature {
   type: 'miniature';
+  part: 'figures';
   tool: 'detail';
   sprite: Sprite;
   at: Vec;
@@ -208,7 +212,7 @@ const SKYLINE: Vec[] = [
 const SUMMITS = [4, 15];
 
 // How far down the skyline is above `x`.
-function skyline(x: number): number {
+export function skyline(x: number): number {
   for (let i = 1; i < SKYLINE.length; i++) {
     const [ax, ay] = SKYLINE[i - 1]!;
     const [bx, by] = SKYLINE[i]!;
@@ -445,7 +449,7 @@ function onRoad(target: Vec) {
 
 // ---------- the strokes ----------
 
-const PALETTE = {
+export const PALETTE = {
   pencil: hex('#55555c'),
   sky: ['#86c6e8', '#90cdeb', '#7dbfe4', '#99d2ed'].map(hex),
   skyStreaks: ['#d8eef9', '#b7e0f3', '#eef8fc'].map(hex),
@@ -503,10 +507,10 @@ function taper(rand: () => number, count: number, width: number): number[] {
 type Zone = 'sky' | 'summit' | 'scree' | 'meadow';
 
 // Where the summits' rock and snow give way to scree.
-const summitFoot = (x: number) => Math.min(skyline(x) + 135, 380);
+export const summitFoot = (x: number) => Math.min(skyline(x) + 135, 380);
 
 // Where the scree gives way to grass, which reaches higher on the right, where the slope gets the sun for longer.
-const grassLine = (x: number) => 490 - 0.12 * x + 26 * Math.sin(x / 70) + 14 * Math.sin(x / 23);
+export const grassLine = (x: number) => 490 - 0.12 * x + 26 * Math.sin(x / 70) + 14 * Math.sin(x / 23);
 
 // Sky above the skyline; then rock and snow, scree below that, and grass from there down.
 function zone([x, y]: Vec): Zone {
@@ -516,18 +520,21 @@ function zone([x, y]: Vec): Zone {
   return 'meadow';
 }
 
-// The summits are lit from the left: snow on the faces towards the light, blue-grey on the faces away from it, and
-// bare rock lower down towards the pass.
+// The summits are lit from the left: the faces towards the light are those left of each summit.
+export const litFace = (x: number) => x < SKYLINE[SUMMITS[0]!]![0] || (x > PASS[0] && x < SKYLINE[SUMMITS[1]!]![0]);
+// How far down the snow reaches, which is further on the faces in the light.
+export const snowLine = (x: number) => (litFace(x) ? 285 : 255);
+
+// Snow on the faces towards the light, blue-grey on the faces away from it, and bare rock lower down towards the pass.
 function summitColors([x, y]: Vec): [RGB, RGB] {
-  const lit = x < SKYLINE[SUMMITS[0]!]![0] || (x > PASS[0] && x < SKYLINE[SUMMITS[1]!]![0]);
-  if (lit) return y < 285 ? [PALETTE.snow, PALETTE.snowStreak] : [PALETTE.rockLit, PALETTE.rockLitStreak];
-  return y < 255 ? [PALETTE.snowShade, PALETTE.snowShadeStreak] : [PALETTE.rockShade, PALETTE.rockShadeStreak];
+  if (litFace(x)) return y < snowLine(x) ? [PALETTE.snow, PALETTE.snowStreak] : [PALETTE.rockLit, PALETTE.rockLitStreak];
+  return y < snowLine(x) ? [PALETTE.snowShade, PALETTE.snowShadeStreak] : [PALETTE.rockShade, PALETTE.rockShadeStreak];
 }
 
 // Which way the slope's contours run: the way the grass gets painted.
 const contour = ([x, y]: Vec) => -0.08 + 0.2 * Math.sin(x / 260 + y / 330);
 
-type Draft = Omit<PaintStroke, 'type' | 'length' | 'start' | 'end'>;
+type Draft = Omit<PaintStroke, 'type' | 'part' | 'length' | 'start' | 'end'>;
 
 const KNIFE = { tool: 'knife', rag: 1, lip: 0.45, cover: 0.86, grain: 0.14, lump: 1.1, dry: 0, front: 0.22, pencil: false } as const;
 
@@ -768,7 +775,7 @@ function landscape(rand: () => number) {
     );
   }
 
-  return { sky, summits: [...summit, ...ridge], slopes: [...scree, ...meadow, ...accents] };
+  return { sky, summits: [...summit, ...ridge], scree, meadows: meadow, light: accents };
 }
 
 // How thick the asphalt goes on, in millimetres.
@@ -1149,39 +1156,40 @@ const SLOTS = SCHEDULE.slots;
 export function compose(seed: number): Stroke[] {
   const rand = random(seed);
   const strokes: Stroke[] = [];
-  const paint = (draft: Draft, { start, end }: Slot) => strokes.push({ ...draft, type: 'paint', length: polylineLength(draft.points), start, end });
+  const paint = (draft: Draft, part: Part, { start, end }: Slot) => strokes.push({ ...draft, type: 'paint', part, length: polylineLength(draft.points), start, end });
 
   // Like a timelapse that speeds up once the idea is clear: the first strokes go on slowly, the rest quicker, all of
-  // them in the slot's time.
-  const knives = (drafts: Draft[], { start, end }: Slot, from: number, to: number) => {
-    const times = drafts.map((draft, index) => {
+  // them in the slot's time. The parts share the slot in the order they are given.
+  const knives = (parts: Partial<Record<Part, Draft[]>>, { start, end }: Slot, from: number, to: number) => {
+    const drafts = Object.entries(parts).flatMap(([part, list]) => list.map((draft) => ({ part: part as Part, draft })));
+    const times = drafts.map(({ draft }, index) => {
       const pace = lerp(from, to, ease(index / Math.max(1, drafts.length - 1)));
       return { duration: (0.08 + polylineLength(draft.points) / 2300) * pace, gap: index === drafts.length - 1 ? 0 : 0.04 * pace };
     });
     const fit = (end - start) / times.reduce((sum, { duration, gap }) => sum + duration + gap, 0);
     let clock = start;
-    drafts.forEach((draft, index) => {
+    drafts.forEach(({ part, draft }, index) => {
       const { duration, gap } = times[index]!;
-      paint(draft, { start: clock, end: clock + duration * fit });
+      paint(draft, part, { start: clock, end: clock + duration * fit });
       clock += (duration + gap) * fit;
     });
   };
 
-  paint(sketch(rand, resample(SKYLINE.filter(([x]) => x > -30 && x < CANVAS.width + 30))), SLOTS.sketch.skyline);
-  paint(sketch(rand, ROAD), SLOTS.sketch.road);
+  paint(sketch(rand, resample(SKYLINE.filter(([x]) => x > -30 && x < CANVAS.width + 30))), 'sketch', SLOTS.sketch.skyline);
+  paint(sketch(rand, ROAD), 'sketch', SLOTS.sketch.road);
 
-  const { sky, summits, slopes } = landscape(rand);
-  knives(sky, SLOTS.sky, 0.9, 0.5);
-  knives(summits, SLOTS.summits, 0.75, 0.45);
-  knives(slopes, SLOTS.slopes, 0.8, 0.35);
+  const { sky, summits, scree, meadows, light } = landscape(rand);
+  knives({ sky }, SLOTS.sky, 0.9, 0.5);
+  knives({ summits }, SLOTS.summits, 0.75, 0.45);
+  knives({ scree, meadows, light }, SLOTS.slopes, 0.8, 0.35);
 
-  wallFaces().forEach((draft, index) => paint(draft, SLOTS.faces[index]!));
-  paint(paving(rand), SLOTS.paving);
-  paint(layBy(rand), SLOTS.gravel);
-  parapets().forEach((draft, index) => paint(draft, SLOTS.parapets[index]!));
+  wallFaces().forEach((draft, index) => paint(draft, 'walls', SLOTS.faces[index]!));
+  paint(paving(rand), 'road', SLOTS.paving);
+  paint(layBy(rand), 'lay-by', SLOTS.gravel);
+  parapets().forEach((draft, index) => paint(draft, 'parapets', SLOTS.parapets[index]!));
 
   MINIATURES.forEach(({ sprite, at, angle, scale }, index) => {
-    strokes.push({ type: 'miniature', tool: 'detail', sprite, at, angle, scale, seed: rand() * 100, ...SLOTS.miniatures[index]! });
+    strokes.push({ type: 'miniature', part: 'figures', tool: 'detail', sprite, at, angle, scale, seed: rand() * 100, ...SLOTS.miniatures[index]! });
   });
   return strokes;
 }

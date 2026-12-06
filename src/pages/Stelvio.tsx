@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState, type CSSProperties } from 'react';
 import PageLayout from '../components/PageLayout';
 import PaintTools from '../components/PaintTools';
-import { Pause, Play } from '../components/icons';
+import { ArrowRight, Pause, Play } from '../components/icons';
 import { DURATION, HAIRPIN_COUNT, STEPS } from '../stelvio/composition';
 import type { Painting } from '../stelvio/painting';
 import '../styles/stelvio.css';
@@ -38,6 +38,7 @@ export default function Stelvio() {
   const [time, setTime] = useState(0);
   const [step, setStep] = useState(0);
   const [playing, setPlaying] = useState(false);
+  const [seed, setSeed] = useState<number | null>(null);
 
   useEffect(() => {
     const container = host.current!;
@@ -52,14 +53,20 @@ export default function Stelvio() {
         const params = new URLSearchParams(window.location.search);
         // Each visit gets its own painting of the pass. ?seed=48 paints painting 48, the same every time.
         const seed = Number.parseInt(params.get('seed') ?? '', 10);
-        created = createPainting(canvas, tools.current!, Number.isNaN(seed) ? Math.floor(Math.random() * 100_000) : seed, {
-          onTime: (now, current) => {
-            setTime(now);
-            setStep(current);
+        created = createPainting(
+          canvas,
+          Number.isNaN(seed) ? Math.floor(Math.random() * 100_000) : seed,
+          {
+            onTime: (now, current) => {
+              setTime(now);
+              setStep(current);
+            },
+            onState: (state) => setPlaying(state.playing),
           },
-          onState: (state) => setPlaying(state.playing),
-        });
+          { tools: tools.current! },
+        );
         painting.current = created;
+        setSeed(created.seed);
         setStatus('ready');
         if (import.meta.env.DEV) Object.assign(window, { __painting: created });
         // ?t=12 opens on that second, paused. Visitors who ask for less motion get the finished painting.
@@ -149,9 +156,14 @@ export default function Stelvio() {
               ))}
             </ol>
             <p className="easel__label">
-              <span>Passo dello Stelvio, 2026</span>
+              <span>Passo dello Stelvio, 2026{seed !== null && <>, no. {seed}</>}</span>
               <span>WebGL on canvas, 80 × 100 cm</span>
             </p>
+            {/* Until the painting is composed the link has no number, and the template picks a painting of its own. */}
+            <a className="link easel__template" href={seed === null ? '/stelvio/template/' : `/stelvio/template/?seed=${seed}`}>
+              Paint this one yourself: the template
+              <ArrowRight />
+            </a>
           </div>
         </section>
 

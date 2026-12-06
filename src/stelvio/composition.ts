@@ -236,13 +236,16 @@ interface Hairpin {
   r: number;
   // How much wider than tall the bend looks: it lies flat on the slope, which is seen at a slant.
   stretch: number;
+  // How far the bend is turned, in radians: each one is built where the ground allows, not square to the slope.
+  tilt: number;
 }
 
 export const roadWidth = (y: number) => ROAD_WIDTH * perspective(y);
 
-// How much each leg of the ladder climbs for every millimetre it crosses the canvas. Seen from below, the legs
-// slant up towards the bend they are heading for, so each pair closes in to a point at the bend between them and
-// opens out at the other end: the zigzag of the Stelvio, rather than a stack of level lines.
+// How much a leg of the ladder climbs, on average, for every millimetre it crosses the canvas. Seen from below, the
+// legs slant up towards the bend they are heading for, so each pair closes in to a point at the bend between them and
+// opens out at the other end: the zigzag of the Stelvio, rather than a stack of level lines. Each leg climbs at its
+// own rate, steeper where the ground is.
 const GRADE = 0.052;
 
 // The bends, from the bottom of the canvas to the top. Two wide ones in the valley, then the ladder up the headwall
@@ -251,18 +254,23 @@ const GRADE = 0.052;
 // Trafoi; the canvas has room for about a dozen.
 function hairpins(rand: () => number): Hairpin[] {
   const out: Hairpin[] = [
-    { side: -1, at: [165, 806], r: 46, stretch: 1.1 },
-    { side: 1, at: [652, 700], r: 30, stretch: 1.25 },
+    { side: -1, at: [165, 806], r: 46, stretch: 1.1, tilt: 0 },
+    { side: 1, at: [652, 700], r: 30, stretch: 1.25, tilt: 0.06 },
   ];
   const foot = out[1]!.at[1];
+  // How far the rib of rock on each side stands out from the gully, as a share of the reach. Each wanders in and out
+  // on its own as the ladder climbs, so the bends on one side never line up with each other, or with the other side.
+  const rib = { [-1]: 0, [1]: 0 };
   for (;;) {
     const last = out[out.length - 1]!;
     const side = last.side === 1 ? -1 : 1;
+    rib[side] = Math.max(-0.38, Math.min(0.38, rib[side] * 0.45 + (rand() - 0.5) * 0.8));
     // Placed where it would be from a first guess at its height, then again from where that put it.
     let y = last.at[1] - 40 * perspective(last.at[1]);
     let x = 0;
     let r = 0;
-    const jitter = [rand(), rand(), rand()] as const;
+    // Nothing on the real slope repeats: how far out the bend is, how tight, how steeply the leg up to it climbs.
+    const [tight, steep] = [rand(), rand()];
     for (let pass = 0; pass < 3; pass++) {
       const size = perspective(y);
       // 0 at the foot of the ladder, 1 at the pass.
@@ -271,32 +279,37 @@ function hairpins(rand: () => number): Hairpin[] {
       // rock that stand out further on one side, then on the other, so the bends never line up like a ladder's.
       const spine = lerp(468, PASS[0] - 8, depth ** 0.8) + 38 * Math.sin(depth * 4.6 + 0.9) * (1 - depth) ** 0.7;
       const lean = 1 + side * 0.2 * Math.sin(depth * 5.5 + 2.2);
-      const reach = 190 * size * lerp(1, 0.5, depth ** 1.6) * lean * (0.84 + jitter[0] * 0.32);
+      const reach = 218 * size * lerp(1, 0.68, depth ** 1.4) * lean * (1 + rib[side]);
       x = spine + side * reach;
-      r = roadWidth(y) * (1.38 + jitter[1] * 0.24);
+      // Never so close to the last bend that the leg between them is gone.
+      const shortest = 150 * size;
+      if (Math.abs(x - last.at[0]) < shortest) x = last.at[0] + side * shortest;
+      r = roadWidth(y) * (1.36 + tight * 0.55);
       // Two radii, for the road to come round, and what the leg climbs on its way across.
-      const rise = last.r + r + GRADE * Math.abs(x - last.at[0]) * (0.85 + jitter[2] * 0.3);
+      const rise = last.r + r + GRADE * Math.abs(x - last.at[0]) * (0.55 + steep * 1.0);
       y = last.at[1] - rise;
     }
     // Room left above for the last stretch up into the saddle.
     if (y - r < PASS[1] + 52 * perspective(y)) break;
-    out.push({ side, at: [x, y], r, stretch: 1.22 + rand() * 0.14 });
+    out.push({ side, at: [x, y], r, stretch: 1.1 + rand() * 0.42, tilt: (rand() - 0.5) * 0.42 });
   }
   return out;
 }
 
-const HAIRPINS = hairpins(random(1825));
+const HAIRPINS = hairpins(random(1234));
 export const HAIRPIN_COUNT = HAIRPINS.length;
 
 // Where a bend's centreline is at `phi`, and which way the road runs there: round a bend on the left with the angle
 // going up, and round one on the right with it going down, so either way it comes in at the bottom and leaves at the
 // top.
-const onBend = ({ at, r, stretch }: Hairpin, phi: number): Vec => [at[0] + r * stretch * Math.cos(phi), at[1] + r * Math.sin(phi)];
-const roundBend = ({ side, r, stretch }: Hairpin, phi: number): Vec => normalize([side * r * stretch * Math.sin(phi), -side * r * Math.cos(phi)]);
+const rotate = ([x, y]: Vec, angle: number): Vec => [x * Math.cos(angle) - y * Math.sin(angle), x * Math.sin(angle) + y * Math.cos(angle)];
+const onBend = ({ at, r, stretch, tilt }: Hairpin, phi: number): Vec => add(at, rotate([r * stretch * Math.cos(phi), r * Math.sin(phi)], tilt));
+const roundBend = ({ side, r, stretch, tilt }: Hairpin, phi: number): Vec => normalize(rotate([side * r * stretch * Math.sin(phi), -side * r * Math.cos(phi)], tilt));
 
 // The angle on a bend where the road, going round it, sets off straight for `p`, or arrives straight from it.
 function tangent(bend: Hairpin, p: Vec, leaving: boolean): number {
-  const q: Vec = [(p[0] - bend.at[0]) / (bend.r * bend.stretch), (p[1] - bend.at[1]) / bend.r];
+  const [lx, ly] = rotate(sub(p, bend.at), -bend.tilt);
+  const q: Vec = [lx / (bend.r * bend.stretch), ly / bend.r];
   const base = Math.atan2(q[1], q[0]);
   const spread = Math.acos(Math.min(1, 1 / length(q)));
   const candidates = [base + spread, base - spread];
@@ -329,13 +342,16 @@ function bend(out: Vec[], hairpin: Hairpin, from: number, to: number) {
   for (let i = 1; i <= steps; i++) out.push(onBend(hairpin, from + (sweep * i) / steps));
 }
 
-// A leg from one bend to the next, close to straight, as the road is: bowed a little either way, as a hand would.
-function leg(out: Vec[], from: Vec, to: Vec, bow: number) {
+// A leg from one bend to the next, close to straight, as the road is: bowed out by `bow` in the middle, and pushed
+// `wave` either way along its halves, where it winds round a rib or into a hollow. It leaves and reaches each bend
+// straight, so there is no corner where it meets one.
+function leg(out: Vec[], from: Vec, to: Vec, bow: number, wave = 0) {
   const [dx, dy] = normalize(sub(to, from));
   const steps = Math.max(2, Math.ceil(length(sub(to, from)) / 0.8));
   for (let i = 1; i <= steps; i++) {
     const t = i / steps;
-    out.push(add(add(from, scale(sub(to, from), t)), scale([-dy, dx], bow * Math.sin(Math.PI * t))));
+    const off = bow * Math.sin(Math.PI * t) ** 2 + wave * Math.sin(Math.PI * t) * Math.sin(2 * Math.PI * t);
+    out.push(add(add(from, scale(sub(to, from), t)), scale([-dy, dx], off)));
   }
 }
 
@@ -355,10 +371,12 @@ function buildRoad(): Vec[] {
       const from = onBend(hairpin, leave);
       const to = onBend(next, reach);
       // The long straight through the valley bows either way. The legs of the ladder follow the contours of the
-      // headwall, which is hollowed out like a bowl, so seen from below they all sag a little in the middle.
+      // headwall, which is hollowed out like a bowl, so seen from below most of them sag in the middle, some hardly
+      // at all; and some wind round a rib on the way.
       const span = length(sub(to, from));
-      const valley = index === 0;
-      leg(out, from, to, valley ? (rand() - 0.5) * span * 0.05 : Math.sign(to[0] - from[0]) * span * (0.01 + rand() * 0.014));
+      const sag = Math.sign(to[0] - from[0]) * span;
+      if (index === 0) leg(out, from, to, (rand() - 0.5) * span * 0.05);
+      else leg(out, from, to, sag * (rand() * 0.04 - 0.005), rand() < 0.35 ? (rand() - 0.5) * span * 0.032 : 0);
       arrive = reach;
     } else {
       // The last stretch, up into the saddle and over the pass.

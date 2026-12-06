@@ -4,7 +4,7 @@ import { SITE, absoluteUrl } from './site';
 import type { Head, Post, Project } from './types';
 
 // Every page of the site. The build prerenders each path; the browser resolves the same table to hydrate.
-export const PATHS = ['/', '/blog/', ...POSTS.map(postUrl), '/garage/', '/adventskalender/', '/imprint/', '/privacy/', '/404.html'];
+export const PATHS = ['/', '/blog/', ...POSTS.map(postUrl), '/garage/', '/stelvio/', '/adventskalender/', '/imprint/', '/privacy/', '/404.html'];
 
 // Each page is its own chunk, so the blog doesn't download the ride and the home page doesn't download posts.
 const PAGES = {
@@ -12,6 +12,7 @@ const PAGES = {
   blog: () => import('./pages/Blog'),
   post: () => import('./pages/Post'),
   garage: () => import('./pages/Garage'),
+  stelvio: () => import('./pages/Stelvio'),
   adventskalender: () => import('./pages/Adventskalender'),
   imprint: () => import('./pages/Imprint'),
   privacy: () => import('./pages/Privacy'),
@@ -25,6 +26,7 @@ const PAGE_FILES: Record<PageName, string> = {
   blog: 'Blog',
   post: 'Post',
   garage: 'Garage',
+  stelvio: 'Stelvio',
   adventskalender: 'Adventskalender',
   imprint: 'Imprint',
   privacy: 'Privacy',
@@ -43,6 +45,7 @@ export function resolve(pathname: string): Route {
   if (path === '/' || path === '/index.html') return { page: 'home', path: '/' };
   if (path === '/blog/') return { page: 'blog', path };
   if (path === '/garage/') return { page: 'garage', path };
+  if (path === '/stelvio/') return { page: 'stelvio', path };
   if (path === '/adventskalender/') return { page: 'adventskalender', path };
   if (path === '/imprint/') return { page: 'imprint', path };
   if (path === '/privacy/') return { page: 'privacy', path };
@@ -61,6 +64,7 @@ export function contentFile(route: Route): string | null {
 // Code the page imports only once it runs in the browser, which is worth fetching alongside the page all the same.
 export function lazyFile(route: Route): string | null {
   if (route.page === 'garage') return 'src/garage/scene.ts';
+  if (route.page === 'stelvio') return 'src/stelvio/painting.ts';
   return null;
 }
 
@@ -125,6 +129,12 @@ export function headFor(route: LoadedRoute): Head {
         ...base,
         title: `Loading up · ${SITE.name}`,
         description: 'A 3D walkthrough of how a gravel bike travels on a 911: front wheel off, fork onto a vacuum-cup rack on the roof.',
+      };
+    case 'stelvio':
+      return {
+        ...base,
+        title: `Stelvio · ${SITE.name}`,
+        description: 'The hairpins of the Stelvio pass, painted stroke by stroke in thick paint with a palette knife, after Werner Bronkhorst.',
       };
     case 'adventskalender':
       return {

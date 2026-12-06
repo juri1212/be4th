@@ -1,0 +1,402 @@
+/* The Stelvio page: a framed canvas on the wall, painted while you watch, with its steps and controls beside it. */
+
+.stelvio {
+  /* The frame's moulding and the shadow gap between it and the canvas. */
+  --frame: 12px;
+  --recess: 7px;
+  --painting-height: clamp(460px, calc(100svh - 150px), 900px);
+}
+
+/* Rules that restyle the page layout's headings and lede carry `.stelvio`, so they win whichever stylesheet loads last. */
+
+/* ========== EASEL ========== */
+
+.easel {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  grid-template-rows: auto 1fr;
+  grid-template-areas:
+    'painting intro'
+    'painting panel';
+  column-gap: clamp(40px, 5.5vw, 96px);
+  align-items: start;
+  padding: 8px 0 80px;
+}
+
+.easel__intro {
+  grid-area: intro;
+  max-width: 30rem;
+  padding-top: 24px;
+}
+
+.stelvio .easel__intro h1 {
+  font-size: clamp(3.5rem, 7vw, 6.5rem);
+  font-weight: 700;
+  line-height: 0.9;
+}
+
+.stelvio .easel__intro .lede {
+  margin-top: 20px;
+  font-size: 1.0625rem;
+  color: var(--muted);
+}
+
+/* ========== THE PAINTING ========== */
+
+.painting {
+  grid-area: painting;
+  position: relative;
+  isolation: isolate;
+}
+
+/* The gallery light that falls on the wall around the frame, from the top left like the light on the paint. */
+.painting::before {
+  content: '';
+  position: absolute;
+  z-index: -1;
+  inset: -14% -22% -10% -26%;
+  background: radial-gradient(closest-side at 44% 42%, rgb(255 244 228 / 0.07), rgb(255 244 228 / 0));
+  pointer-events: none;
+}
+
+/* A white floater frame, and the canvas hanging inside it with a dark gap all round. The tools are clipped at the
+   frame, so the hand comes in from its edge. */
+.painting__frame {
+  position: relative;
+  overflow: hidden;
+  padding: var(--frame);
+  background: linear-gradient(150deg, #f6f3ed, #e2ddd3 55%, #d3cdc2);
+  box-shadow:
+    inset 1px 1px 0 rgb(255 255 255 / 0.7),
+    inset -1px -1px 0 rgb(0 0 0 / 0.12),
+    18px 26px 50px rgb(0 0 0 / 0.5),
+    5px 8px 14px rgb(0 0 0 / 0.35);
+}
+
+.painting__recess {
+  padding: var(--recess);
+  background: #1b1916;
+  box-shadow: inset 2px 3px 5px rgb(0 0 0 / 0.65);
+}
+
+.painting__canvas {
+  position: relative;
+  height: calc(var(--painting-height) - 2 * (var(--frame) + var(--recess)));
+  aspect-ratio: 4 / 5;
+  background: #f1efe8;
+  /* The canvas casts its own shadow into the gap. */
+  box-shadow: 3px 4px 7px rgb(0 0 0 / 0.55);
+}
+
+.painting__gl,
+.painting__gl canvas {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+}
+
+.painting__gl canvas {
+  display: block;
+  opacity: 0;
+  transition: opacity 0.6s ease;
+}
+
+.easel--ready .painting__gl canvas {
+  opacity: 1;
+}
+
+.painting__status {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  padding: 24px;
+  font-size: 14px;
+  text-align: center;
+  color: #6b6a66;
+}
+
+/* Exactly over the canvas, in its millimetres, and free to reach past it as far as the frame. */
+.painting__tools {
+  position: absolute;
+  inset: calc(var(--frame) + var(--recess));
+  width: calc(100% - 2 * (var(--frame) + var(--recess)));
+  height: calc(100% - 2 * (var(--frame) + var(--recess)));
+  overflow: visible;
+  pointer-events: none;
+}
+
+/* ========== CONTROLS AND STEPS ========== */
+
+.easel__panel {
+  grid-area: panel;
+  display: grid;
+  align-content: start;
+  max-width: 30rem;
+  padding-top: 40px;
+}
+
+.easel__controls {
+  display: flex;
+  align-items: center;
+  gap: 20px;
+}
+
+/* Wide enough for "Paint again", so the clock doesn't shift when the label changes. */
+.easel__controls .button {
+  min-width: 9.5rem;
+  justify-content: center;
+}
+
+.easel__controls .button:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+
+.easel__controls .button .icon {
+  width: 14px;
+  height: 14px;
+  fill: currentColor;
+  stroke: currentColor;
+  stroke-width: 1.5;
+  stroke-linejoin: round;
+  stroke-linecap: round;
+}
+
+.easel__clock {
+  font-family: var(--display);
+  font-stretch: var(--condensed);
+  font-weight: 650;
+  font-size: 1.375rem;
+  line-height: 1;
+  color: var(--text);
+}
+
+.easel__clock span {
+  font-weight: 500;
+  color: var(--faint);
+}
+
+.easel__scrubber {
+  display: block;
+  width: 100%;
+  height: 20px;
+  margin: 26px 0 10px;
+  background: none;
+  appearance: none;
+  cursor: pointer;
+}
+
+.easel__scrubber:disabled {
+  cursor: default;
+}
+
+.easel__scrubber::-webkit-slider-runnable-track {
+  height: 2px;
+  border-radius: 2px;
+  background: linear-gradient(to right, var(--accent) calc(var(--progress) * 100%), var(--hairline-strong) 0);
+}
+
+.easel__scrubber::-moz-range-track {
+  height: 2px;
+  border-radius: 2px;
+  background: linear-gradient(to right, var(--accent) calc(var(--progress) * 100%), var(--hairline-strong) 0);
+}
+
+.easel__scrubber::-webkit-slider-thumb {
+  appearance: none;
+  width: 14px;
+  height: 14px;
+  margin-top: -6px;
+  border: 0;
+  border-radius: 50%;
+  background: var(--accent-bright);
+  box-shadow: 0 0 0 4px rgb(243 195 187 / 0.18);
+}
+
+.easel__scrubber::-moz-range-thumb {
+  width: 14px;
+  height: 14px;
+  border: 0;
+  border-radius: 50%;
+  background: var(--accent-bright);
+  box-shadow: 0 0 0 4px rgb(243 195 187 / 0.18);
+}
+
+.easel__steps {
+  list-style: none;
+}
+
+.easel__steps li {
+  border-top: 1px solid var(--hairline);
+}
+
+.easel__steps button {
+  display: flex;
+  align-items: baseline;
+  gap: 14px;
+  width: 100%;
+  padding: 11px 0;
+  font-family: var(--display);
+  font-stretch: var(--condensed);
+  font-size: 1.375rem;
+  font-weight: 600;
+  line-height: 1.1;
+  color: var(--faint);
+  text-align: left;
+  transition: color 0.2s ease;
+}
+
+.easel__steps button:hover:not(:disabled),
+.easel__steps li[aria-current] button {
+  color: var(--text);
+}
+
+.easel__number {
+  min-width: 1ch;
+  font-size: 1rem;
+  font-weight: 650;
+}
+
+.easel__steps li[aria-current] .easel__number {
+  color: var(--accent);
+}
+
+/* Only the step being painted says what's happening in it. */
+.easel__steps p {
+  display: none;
+  padding: 0 0 16px calc(1ch + 14px);
+  color: var(--muted);
+  text-wrap: pretty;
+}
+
+.easel__steps li[aria-current] p {
+  display: block;
+}
+
+/* Set like the card beside a painting in a gallery. */
+.easel__label {
+  display: grid;
+  gap: 2px;
+  margin-top: 36px;
+  padding-top: 16px;
+  border-top: 1px solid var(--hairline-strong);
+  font-size: 13px;
+  line-height: 1.5;
+  color: var(--faint);
+}
+
+.easel__label span:first-child {
+  font-style: italic;
+  color: var(--muted);
+}
+
+/* ========== FACTS ========== */
+
+.facts {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 40px;
+  padding: 48px 0 56px;
+  border-top: 1px solid var(--hairline);
+  border-bottom: 1px solid var(--hairline);
+}
+
+.stelvio .facts h2 {
+  font-family: var(--sans);
+  font-stretch: 100%;
+  font-size: 0.9375rem;
+  font-weight: 500;
+  letter-spacing: 0;
+  color: var(--muted);
+}
+
+.facts__title {
+  margin-top: 6px;
+  font-family: var(--display);
+  font-stretch: var(--condensed);
+  font-weight: 650;
+  font-size: clamp(1.75rem, 2.6vw, 2.25rem);
+  line-height: 1.05;
+}
+
+.facts ul {
+  margin-top: 18px;
+  list-style: none;
+  color: var(--muted);
+}
+
+.facts li {
+  padding: 9px 0;
+  border-top: 1px solid var(--hairline);
+  text-wrap: pretty;
+}
+
+.stelvio__credit {
+  max-width: 44rem;
+  padding: 28px 0 96px;
+  font-size: 14px;
+  color: var(--faint);
+}
+
+.stelvio__credit a {
+  color: var(--muted);
+  text-underline-offset: 3px;
+}
+
+.stelvio__credit a:hover {
+  color: var(--text);
+}
+
+/* ========== SMALLER SCREENS ========== */
+
+/* Stacked: headline, the painting at the width of the page, then the steps. */
+@media (max-width: 900px) {
+  .easel {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: none;
+    grid-template-areas:
+      'intro'
+      'painting'
+      'panel';
+    padding-bottom: 56px;
+  }
+
+  .easel__intro {
+    max-width: 36rem;
+    padding: 12px 0 32px;
+  }
+
+  .painting {
+    justify-self: center;
+    width: min(100%, 34rem);
+  }
+
+  /* Within the page's gutters, so the light on the wall doesn't make the page scroll sideways. */
+  .painting::before {
+    inset: -6% -5%;
+  }
+
+  .painting__canvas {
+    width: 100%;
+    height: auto;
+  }
+
+  .easel__panel {
+    max-width: 36rem;
+    padding-top: 32px;
+  }
+
+  .facts {
+    grid-template-columns: 1fr;
+    gap: 44px;
+  }
+}
+
+@media (max-width: 480px) {
+  .stelvio {
+    --frame: 8px;
+    --recess: 5px;
+  }
+}

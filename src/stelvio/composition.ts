@@ -44,6 +44,9 @@ export interface PaintStroke {
   // A parapet laid in blocks this many millimetres long, every other one whitewashed and the rest in the streak's
   // colour.
   blocks?: number;
+  // How wide the rounded shoulders along its sides are, in millimetres, where a machine leaves them steeper than a
+  // hand would.
+  shoulder?: number;
   seed: number;
   start: number;
   end: number;
@@ -91,6 +94,7 @@ export const ROAD_WIDTH = 12;
 
 // ---------- small maths ----------
 
+const TAU = Math.PI * 2;
 export const clamp01 = (value: number) => Math.min(1, Math.max(0, value));
 export const lerp = (a: number, b: number, t: number) => a + (b - a) * t;
 export const ease = (t: number) => t * t * (3 - 2 * t);
@@ -225,36 +229,58 @@ export const perspective = (y: number) => lerp(0.45, 1.12, clamp01((y - PASS[1])
 // ---------- the road ----------
 
 interface Hairpin {
-  // Which side the road turns on: 1 for the right, -1 for the left.
+  // Which side of the ladder the bend is on: 1 for the right, -1 for the left.
   side: 1 | -1;
   at: Vec;
+  // The radius of the road's centreline round the bend, up and down the canvas.
   r: number;
-  // How much wider than tall the bend is.
+  // How much wider than tall the bend looks: it lies flat on the slope, which is seen at a slant.
   stretch: number;
 }
 
-// The bends, from the bottom of the canvas to the top. Two wide ones on the way in, then the ladder the pass is
-// known for, drawing in towards the saddle and smaller the further away it gets. The real north ramp has 48
-// hairpins; the canvas has room for about ten.
+export const roadWidth = (y: number) => ROAD_WIDTH * perspective(y);
+
+// How much each leg of the ladder climbs for every millimetre it crosses the canvas. Seen from below, the legs
+// slant up towards the bend they are heading for, so each pair closes in to a point at the bend between them and
+// opens out at the other end: the zigzag of the Stelvio, rather than a stack of level lines.
+const GRADE = 0.052;
+
+// The bends, from the bottom of the canvas to the top. Two wide ones in the valley, then the ladder up the headwall
+// the pass is known for: tight hairpins, barely wider inside than the road, stacked one above the other and drawing
+// in towards the saddle, smaller the further away they get. The real north ramp has 48 hairpins, most of them above
+// Trafoi; the canvas has room for about a dozen.
 function hairpins(rand: () => number): Hairpin[] {
   const out: Hairpin[] = [
     { side: -1, at: [165, 806], r: 46, stretch: 1.1 },
-    { side: 1, at: [652, 700], r: 34, stretch: 1.15 },
+    { side: 1, at: [652, 700], r: 30, stretch: 1.25 },
   ];
-  let y = 666;
-  for (let k = 0; ; k++) {
-    const side = k % 2 === 0 ? -1 : 1;
-    const size = perspective(y);
-    const r = 25 * size;
-    const center = y - (7 + rand() * 8) * size - r;
+  const foot = out[1]!.at[1];
+  for (;;) {
+    const last = out[out.length - 1]!;
+    const side = last.side === 1 ? -1 : 1;
+    // Placed where it would be from a first guess at its height, then again from where that put it.
+    let y = last.at[1] - 40 * perspective(last.at[1]);
+    let x = 0;
+    let r = 0;
+    const jitter = [rand(), rand(), rand()] as const;
+    for (let pass = 0; pass < 3; pass++) {
+      const size = perspective(y);
+      // 0 at the foot of the ladder, 1 at the pass.
+      const depth = clamp01((foot - y) / (foot - PASS[1]));
+      // The ladder climbs a gully that winds up towards the saddle and narrows towards the top. Its sides are ribs of
+      // rock that stand out further on one side, then on the other, so the bends never line up like a ladder's.
+      const spine = lerp(468, PASS[0] - 8, depth ** 0.8) + 38 * Math.sin(depth * 4.6 + 0.9) * (1 - depth) ** 0.7;
+      const lean = 1 + side * 0.2 * Math.sin(depth * 5.5 + 2.2);
+      const reach = 190 * size * lerp(1, 0.5, depth ** 1.6) * lean * (0.84 + jitter[0] * 0.32);
+      x = spine + side * reach;
+      r = roadWidth(y) * (1.38 + jitter[1] * 0.24);
+      // Two radii, for the road to come round, and what the leg climbs on its way across.
+      const rise = last.r + r + GRADE * Math.abs(x - last.at[0]) * (0.85 + jitter[2] * 0.3);
+      y = last.at[1] - rise;
+    }
     // Room left above for the last stretch up into the saddle.
-    if (center - r < PASS[1] + 60 * size) break;
-    // 0 at the foot of the ladder, 1 at the pass.
-    const depth = clamp01((666 - center) / (666 - PASS[1]));
-    const middle = lerp(470, PASS[0], depth) + 34 * size * Math.sin((666 - center) / 110 + 0.5);
-    const reach = 175 * size * (0.8 + rand() * 0.35);
-    out.push({ side, at: [middle + side * reach, center], r, stretch: 1.02 + rand() * 0.2 });
-    y = center - r;
+    if (y - r < PASS[1] + 52 * perspective(y)) break;
+    out.push({ side, at: [x, y], r, stretch: 1.22 + rand() * 0.14 });
   }
   return out;
 }
@@ -262,20 +288,54 @@ function hairpins(rand: () => number): Hairpin[] {
 const HAIRPINS = hairpins(random(1825));
 export const HAIRPIN_COUNT = HAIRPINS.length;
 
-function traverse(out: Vec[], p0: Vec, d0: Vec, p3: Vec, d3: Vec, sag: number) {
-  const mid: Vec = [(p0[0] + p3[0]) / 2, (p0[1] + p3[1]) / 2 + sag];
-  const tangent = normalize(sub(p3, p0));
-  const k1 = length(sub(mid, p0)) * 0.42;
-  const k2 = length(sub(p3, mid)) * 0.42;
-  cubic(out, p0, add(p0, scale(d0, k1)), sub(mid, scale(tangent, k1)), mid);
-  cubic(out, mid, add(mid, scale(tangent, k2)), sub(p3, scale(d3, k2)), p3);
+// Where a bend's centreline is at `phi`, and which way the road runs there: round a bend on the left with the angle
+// going up, and round one on the right with it going down, so either way it comes in at the bottom and leaves at the
+// top.
+const onBend = ({ at, r, stretch }: Hairpin, phi: number): Vec => [at[0] + r * stretch * Math.cos(phi), at[1] + r * Math.sin(phi)];
+const roundBend = ({ side, r, stretch }: Hairpin, phi: number): Vec => normalize([side * r * stretch * Math.sin(phi), -side * r * Math.cos(phi)]);
+
+// The angle on a bend where the road, going round it, sets off straight for `p`, or arrives straight from it.
+function tangent(bend: Hairpin, p: Vec, leaving: boolean): number {
+  const q: Vec = [(p[0] - bend.at[0]) / (bend.r * bend.stretch), (p[1] - bend.at[1]) / bend.r];
+  const base = Math.atan2(q[1], q[0]);
+  const spread = Math.acos(Math.min(1, 1 / length(q)));
+  const candidates = [base + spread, base - spread];
+  return (
+    candidates.find((phi) => {
+      const [dx, dy] = roundBend(bend, phi);
+      const [px, py] = sub(p, onBend(bend, phi));
+      return (dx * px + dy * py > 0) === leaving;
+    }) ?? candidates[0]!
+  );
 }
 
-function bend(out: Vec[], { side, at: [cx, cy], r, stretch }: Hairpin) {
-  const steps = 40;
+// The straight between two bends, touching both: where it leaves the first and where it reaches the second.
+function legBetween(from: Hairpin, to: Hairpin): [number, number] {
+  let leave = 0;
+  let arrive = tangent(to, from.at, false);
+  for (let k = 0; k < 10; k++) {
+    leave = tangent(from, onBend(to, arrive), true);
+    arrive = tangent(to, onBend(from, leave), false);
+  }
+  return [leave, arrive];
+}
+
+// Round a bend the way the road goes, from one angle to another.
+function bend(out: Vec[], hairpin: Hairpin, from: number, to: number) {
+  let sweep = to - from;
+  if (hairpin.side === -1) sweep = ((sweep % TAU) + TAU) % TAU;
+  else sweep = -((((-sweep) % TAU) + TAU) % TAU);
+  const steps = Math.max(4, Math.ceil((Math.abs(sweep) * hairpin.r * hairpin.stretch) / 0.8));
+  for (let i = 1; i <= steps; i++) out.push(onBend(hairpin, from + (sweep * i) / steps));
+}
+
+// A leg from one bend to the next, close to straight, as the road is: bowed a little either way, as a hand would.
+function leg(out: Vec[], from: Vec, to: Vec, bow: number) {
+  const [dx, dy] = normalize(sub(to, from));
+  const steps = Math.max(2, Math.ceil(length(sub(to, from)) / 0.8));
   for (let i = 1; i <= steps; i++) {
-    const phi = Math.PI / 2 - side * ((Math.PI * i) / steps);
-    out.push([cx + r * stretch * Math.cos(phi), cy + r * Math.sin(phi)]);
+    const t = i / steps;
+    out.push(add(add(from, scale(sub(to, from), t)), scale([-dy, dx], bow * Math.sin(Math.PI * t))));
   }
 }
 
@@ -284,28 +344,72 @@ function buildRoad(): Vec[] {
   const start: Vec = [548, 1036];
   const out: Vec[] = [start];
   const first = HAIRPINS[0]!;
-  const firstEntry: Vec = [first.at[0], first.at[1] + first.r];
+  const firstEntry = onBend(first, Math.PI / 2);
   cubic(out, start, [520, 950], [firstEntry[0] + 220, firstEntry[1] + 8], firstEntry);
+  let arrive = Math.PI / 2;
   HAIRPINS.forEach((hairpin, index) => {
-    bend(out, hairpin);
-    const exit: Vec = [hairpin.at[0], hairpin.at[1] - hairpin.r];
-    const heading: Vec = [-hairpin.side, 0];
     const next = HAIRPINS[index + 1];
     if (next) {
-      const long = Math.abs(next.at[0] - exit[0]) > 400;
-      traverse(out, exit, heading, [next.at[0], next.at[1] + next.r], heading, (rand() - 0.5) * (long ? 40 : 12) * perspective(exit[1]));
+      const [leave, reach] = legBetween(hairpin, next);
+      bend(out, hairpin, arrive, leave);
+      const from = onBend(hairpin, leave);
+      const to = onBend(next, reach);
+      // The long straight through the valley bows either way. The legs of the ladder follow the contours of the
+      // headwall, which is hollowed out like a bowl, so seen from below they all sag a little in the middle.
+      const span = length(sub(to, from));
+      const valley = index === 0;
+      leg(out, from, to, valley ? (rand() - 0.5) * span * 0.05 : Math.sign(to[0] - from[0]) * span * (0.01 + rand() * 0.014));
+      arrive = reach;
     } else {
       // The last stretch, up into the saddle and over the pass.
-      const span = length(sub(PASS, exit));
-      cubic(out, exit, add(exit, scale(heading, span * 0.5)), [PASS[0], PASS[1] + span * 0.45], PASS);
+      const leave = tangent(hairpin, PASS, true);
+      bend(out, hairpin, arrive, leave);
+      leg(out, onBend(hairpin, leave), PASS, 0);
     }
   });
-  return resample(out);
+  return resample(soften(out, 4));
+}
+
+// The line with each point moved towards its neighbours, `times` over: it takes the corner out of where a bowed leg
+// meets its bend, too small to change the bend.
+function soften(points: Vec[], times: number): Vec[] {
+  let line = points;
+  for (let k = 0; k < times; k++) {
+    line = line.map((point, i) => {
+      if (i === 0 || i === line.length - 1) return point;
+      const [a, b] = [line[i - 1]!, line[i + 1]!];
+      return [(a[0] + 2 * point[0] + b[0]) / 4, (a[1] + 2 * point[1] + b[1]) / 4];
+    });
+  }
+  return line;
 }
 
 export const ROAD = buildRoad();
-export const roadWidth = (y: number) => ROAD_WIDTH * perspective(y);
 export const ROAD_LENGTH = polylineLength(ROAD);
+
+// How sharply the road turns at each point, smoothed over `reach` points either side.
+function turning(points: Vec[], reach: number): number[] {
+  const turn = points.map((point, i) => {
+    const previous = points[Math.max(0, i - 1)]!;
+    const next = points[Math.min(points.length - 1, i + 1)]!;
+    const a = Math.atan2(point[1] - previous[1], point[0] - previous[0]);
+    const b = Math.atan2(next[1] - point[1], next[0] - point[0]);
+    return Math.abs(Math.atan2(Math.sin(b - a), Math.cos(b - a))) / STEP;
+  });
+  return turn.map((_, i) => {
+    let sum = 0;
+    for (let k = -reach; k <= reach; k++) sum += turn[Math.min(turn.length - 1, Math.max(0, i + k))]!;
+    return sum / (reach * 2 + 1);
+  });
+}
+
+// How far each point of the road is into a hairpin, from 0 on the straight to 1 at its apex.
+// Measured against the road's own width, so a hairpin up by the pass counts as much as one at the foot of the ladder.
+const ROAD_BENDING = turning(ROAD, 5).map((value, i) => smoothstep(0.18, 0.45, value * roadWidth(ROAD[i]![1])));
+// The road's half-width at each point. Hairpins are built out wider than the legs, the way the real ones are, so a
+// bus can get round.
+const ROAD_WIDTHS = ROAD.map((point, i) => roadWidth(point[1]) * (1 + 0.16 * ROAD_BENDING[i]!));
+const widthAt = (distance: number) => ROAD_WIDTHS[Math.min(ROAD_WIDTHS.length - 1, Math.max(0, Math.round(distance / STEP)))]!;
 
 // The point on the road nearest to `target`, its direction of travel uphill, and how far up the road it is.
 function onRoad(target: Vec) {
@@ -343,8 +447,8 @@ const PALETTE = {
   shadeStreak: hex('#3f7d33'),
   greys: ['#b2b8bd', '#a5acb2', '#bfc3c4', '#9aa2a9'].map(hex),
   greyStreaks: ['#dde2e5', '#8a9299', '#c9c3b8'].map(hex),
-  road: hex('#2b2a2a'),
-  roadStreak: hex('#3b3a39'),
+  road: hex('#4f5053'),
+  roadStreak: hex('#6d6e70'),
   stone: hex('#aaa192'),
   stoneStreak: hex('#857d70'),
   wall: hex('#e6e3da'),
@@ -662,23 +766,11 @@ function paving(rand: () => number): Draft {
   const heading = normalize(sub(end, ROAD[ROAD.length - 2]!));
   const points = [...ROAD, ...Array.from({ length: Math.ceil(RUN_OUT / STEP) }, (_, i) => add(end, scale(heading, (i + 1) * STEP)))];
   const phase = rand() * 6;
-  const widths = points.map((point, i) => roadWidth(point[1]) * (1 + 0.02 * Math.sin(i * STEP * 0.013 + phase)));
-  // How sharply the road turns at each point, smoothed so the machine brakes before a bend and speeds up after it.
-  const turn = points.map((point, i) => {
-    const previous = points[Math.max(0, i - 1)]!;
-    const next = points[Math.min(points.length - 1, i + 1)]!;
-    const a = Math.atan2(point[1] - previous[1], point[0] - previous[0]);
-    const b = Math.atan2(next[1] - point[1], next[0] - point[0]);
-    return Math.abs(Math.atan2(Math.sin(b - a), Math.cos(b - a))) / STEP;
-  });
-  const reach = 10;
-  const smooth = turn.map((_, i) => {
-    let sum = 0;
-    for (let k = -reach; k <= reach; k++) sum += turn[Math.min(turn.length - 1, Math.max(0, i + k))]!;
-    return sum / (reach * 2 + 1);
-  });
+  const widths = points.map((_, i) => widthAt(i * STEP) * (1 + 0.02 * Math.sin(i * STEP * 0.013 + phase)));
+  // How sharply the road turns, smoothed so the machine brakes before a bend and speeds up after it.
+  const smooth = turning(points, 10);
   const timing = [0];
-  for (let i = 1; i < points.length; i++) timing.push(timing[i - 1]! + 1 + 26 * smooth[i]!);
+  for (let i = 1; i < points.length; i++) timing.push(timing[i - 1]! + 1 + 18 * smooth[i]!);
   const total = timing[timing.length - 1]!;
   return {
     tool: 'paver',
@@ -690,13 +782,15 @@ function paving(rand: () => number): Draft {
     paintLength: ROAD_LENGTH - 6,
     color: PALETTE.road,
     streak: PALETTE.roadStreak,
-    streakAmount: 0.45,
+    streakAmount: 0.4,
     // Thicker than the grass, and covering it almost entirely, so the road stands up off the slope on its walls.
     thickness: ROAD_THICKNESS,
+    // A flat top, cut off square at the sides by the screed.
+    shoulder: 0.7,
     rag: 0.3,
-    lip: 0.55,
+    lip: 0.2,
     cover: 0.92,
-    grain: 0.13,
+    grain: 0.07,
     lump: 0.25,
     dry: 0,
     front: 0,
@@ -720,7 +814,7 @@ const nearSide = (angle: number): Vec => [-Math.sin(angle), Math.cos(angle)];
 const NEAR_SIDE = nearSide(PULL_OVER.angle);
 const besideRoad = (distance: number, offset: number) => {
   const { at, angle } = along(ROAD, distance);
-  return add(at, scale(nearSide(angle), roadWidth(at[1]) + offset));
+  return add(at, scale(nearSide(angle), widthAt(distance) + offset));
 };
 const PARKED = besideRoad(PULL_OVER.distance, LAY_BY_WIDTH * 0.95);
 
@@ -750,19 +844,41 @@ interface Face {
   stones: number;
 }
 
-// The faces, and the lines of the parapets along the top of the walls, which carry on round the outside of each bend
-// past where its face turns out of sight.
+// A line with its points STEP apart, as `resample` makes it, carrying a value along with each point.
+function resampleCarrying(points: Vec[], values: number[]): { points: Vec[]; values: number[] } {
+  const out: Vec[] = [points[0]!];
+  const carried: number[] = [values[0]!];
+  let left = 0;
+  for (let i = 1; i < points.length; i++) {
+    const a = points[i - 1]!;
+    const b = points[i]!;
+    const segment = length(sub(b, a));
+    let at = STEP - left;
+    while (at <= segment) {
+      out.push(add(a, scale(sub(b, a), at / segment)));
+      carried.push(lerp(values[i - 1]!, values[i]!, at / segment));
+      at += STEP;
+    }
+    left = segment - (at - STEP);
+  }
+  return { points: out, values: carried };
+}
+
+// The faces, and the lines of the parapets round the outside of each hairpin, which carry on past where its face
+// turns out of sight.
 function buildWalls(): { faces: Face[]; parapets: Vec[][] } {
   const faces: Face[] = [];
   const parapets: Vec[][] = [];
   for (const side of [1, -1] as const) {
-    // The road's edge on this side, out round the lay-by on the near side, where the wall holds up the gravel too.
-    const edge = resample(
+    // The road's edge on this side, out round the lay-by on the near side, where the wall holds up the gravel too,
+    // and how far up the road each point of it is.
+    const { points: edge, values: distances } = resampleCarrying(
       ROAD.map((point, i) => {
         const [tx, ty] = normalize(sub(ROAD[Math.min(ROAD.length - 1, i + 1)]!, ROAD[Math.max(0, i - 1)]!));
-        const out = roadWidth(point[1]) + (side === 1 ? LAY_BY_WIDTH * 1.3 * layByShape(i * STEP) : 0);
+        const out = ROAD_WIDTHS[i]! + (side === 1 ? LAY_BY_WIDTH * 1.3 * layByShape(i * STEP) : 0);
         return add(point, scale([-ty * side, tx * side], out));
       }),
+      ROAD.map((_, i) => i * STEP),
     );
     const at = (i: number) => edge[Math.min(edge.length - 1, Math.max(0, i))]!;
     const tangent = (i: number) => normalize(sub(at(i + 1), at(i - 1)));
@@ -781,21 +897,26 @@ function buildWalls(): { faces: Face[]; parapets: Vec[][] } {
     };
     edge.forEach((point, i) => {
       const [tx, ty] = tangent(i);
+      const distance = distances[i]!;
+      const bending = ROAD_BENDING[Math.min(ROAD_BENDING.length - 1, Math.round(distance / STEP))]!;
       // Not over the pass, where the road goes out of sight, nor far off the canvas.
       const shown = point[1] > skyline(point[0]) + 14 && point[0] > -20 && point[0] < CANVAS.width + 20 && point[1] < CANVAS.height + 20;
       // How squarely the edge faces down the canvas, towards the viewer: on this side, as much as the road runs across.
       const facing = tx * side;
       const size = perspective(point[1]);
-      const height = FACE_HEIGHT * size * smoothstep(0.25, 0.7, facing);
+      // Tallest under each hairpin, which is built out from the slope on its wall, and lower and uneven along the
+      // legs, where the road is partly cut into the slope.
+      const uneven = 0.78 + 0.22 * Math.sin(distance * 0.021 + side) + 0.12 * Math.sin(distance * 0.067 + 2 * side);
+      const height = FACE_HEIGHT * size * smoothstep(0.25, 0.7, facing) * lerp(uneven * 0.62, 1.15, bending);
       if (shown && height >= 0.4) {
         const tuck = TUCK * size;
         face.points.push(add(point, [0, (height - tuck) / 2]));
         face.widths.push((height + tuck) / 2);
       } else endFace();
-      // The outside of a bend, where the road turns away from this edge.
+      // The outside of a hairpin, where the road turns away from this edge.
       const [bx, by] = sub(tangent(i + 3), tangent(i - 3));
       const outside = (-bx * ty + by * tx) * side < -0.02;
-      if (shown && (facing > 0.3 || (outside && facing > -0.6))) parapet.push(point);
+      if (shown && outside && bending > 0.2 && facing > -0.6) parapet.push(point);
       else endParapet();
     });
     endFace();
@@ -837,8 +958,8 @@ function wallFaces(): Draft[] {
   }));
 }
 
-// A low parapet along the top of each wall, standing a little proud of the road, in stone blocks with every other one
-// whitewashed, as on the real pass. It narrows in at either end, where the brush lands and lifts.
+// A low parapet round the outside of each hairpin, standing a little proud of the road, in stone blocks with every
+// other one whitewashed. It narrows in at either end, where the brush lands and lifts.
 function parapets(): Draft[] {
   const rand = random(1840);
   return PARAPETS.map((points) => {
@@ -929,7 +1050,7 @@ interface Slot {
 // How long the knife takes over the sky, the summits and the slopes, in seconds. Each painting has its own number of
 // strokes, and they share this time out between them, so the clock is the same whichever painting is on the easel.
 const KNIFE_TIME = { sky: 3.7, summits: 3.5, slopes: 9.3 } as const;
-// How long the brush takes over the faces of the walls under the road, and over the parapets along their tops.
+// How long the brush takes over the faces of the walls under the road, and over the parapets round the hairpins.
 const WALL_TIME = { faces: 3.2, parapets: 2.6 } as const;
 
 // The clock: the steps, where the view goes, and a slot for each part of the painting. It doesn't depend on the
@@ -970,7 +1091,7 @@ function schedule() {
   steps.push({
     from: clock - 0.45,
     title: 'The road',
-    text: 'Stone walls first, to hold the road up off the slope. Then a tiny paver lays the asphalt on top of them in one go, in over the bottom edge, slowing for every bend and over the pass, with a roller behind it. Gravel for a lay-by, and last a whitewashed parapet along the top of every wall.',
+    text: 'Stone walls first, to hold the road up off the slope, tallest under the hairpins, which are built out from it. Then a tiny paver lays the asphalt on top of them in one go, in over the bottom edge, up the ladder of hairpins and over the pass, slowing for every bend, with a roller behind it. Gravel for a lay-by, and last a whitewashed parapet round the outside of every hairpin.',
   });
   const faces = inTurn(FACES.map((points) => polylineLength(points.points)), WALL_TIME.faces);
   change(0.9);

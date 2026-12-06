@@ -83,32 +83,41 @@ uniform vec4 u_end;
 uniform float u_stones;
 // How long the blocks of a parapet are, or 0 for paint laid in one piece.
 uniform float u_blocks;
+// How wide the paint's rounded shoulders are, in millimetres, or 0 for as wide as the stroke makes them. A screed
+// leaves them steep.
+uniform float u_shoulder;
 layout(location = 0) out vec4 o_color;
 layout(location = 1) out vec4 o_height;
 
-// Rubble walling: rough courses about a stone high, of stones of uneven length and height with rounded corners,
-// measured in stone heights. Gives how far it is to the mortar around the stone, in stone heights, and a number for
-// the stone.
+// Dry stone walling, as the pass is held up on: stones of every size and shape, wider than they are high, packed in
+// rough courses without mortar. Measured in stone heights. Gives how far it is to the gap around the stone, in stone
+// heights, and a number for the stone.
 vec2 walling(vec2 p) {
-  // The courses wander, laid by hand.
-  float y = p.y + 0.2 * (vnoise(vec2(p.x * 0.5, 2.0)) - 0.5);
-  float course = floor(y);
-  float up = fract(y);
-  // Along the course in stone lengths, each course started at its own place, and every joint moved.
-  float stretch = 1.3 + 0.7 * hash12(vec2(course, 5.0));
-  float x = p.x / stretch + hash12(vec2(course, 3.0)) * 9.0;
-  float k = floor(x);
-  float joint = k + (hash12(vec2(course, k)) - 0.5) * 0.7;
-  float left = x < joint ? k - 1.0 + (hash12(vec2(course, k - 1.0)) - 0.5) * 0.7 : joint;
-  float right = x < joint ? joint : k + 1.0 + (hash12(vec2(course, k + 1.0)) - 0.5) * 0.7;
-  float id = hash12(vec2(course, left * 7.0));
-  // Each stone sits a little high or low in its course, and some are smaller than the course.
-  float top = 0.04 + 0.16 * hash12(vec2(id, 1.0));
-  float bottom = 0.04 + 0.16 * hash12(vec2(id, 2.0));
-  vec2 inside = vec2(min(x - left, right - x) * stretch, min(up - bottom, 1.0 - top - up));
-  float corner = 0.32;
-  float d = inside.x < corner && inside.y < corner ? corner - length(vec2(corner) - inside) : min(inside.x, inside.y);
-  return vec2(d, id);
+  // Squashed across, so the stones lie flat, and each course pushed along by its own amount.
+  vec2 q = vec2(p.x * 0.58, p.y);
+  q.x += hash12(vec2(floor(q.y), 4.0)) * 3.0;
+  vec2 cell = floor(q);
+  vec2 f = fract(q);
+  float first = 8.0;
+  float second = 8.0;
+  vec2 owner = cell;
+  for (int j = -1; j <= 1; j++) {
+    for (int i = -1; i <= 1; i++) {
+      vec2 g = vec2(float(i), float(j));
+      // Each stone's middle, kept near the middle of its course so the courses still read.
+      vec2 o = vec2(0.15 + 0.7 * hash12(cell + g), 0.35 + 0.3 * hash12(cell + g + 19.19));
+      vec2 r = (g + o - f) * vec2(1.0 / 0.58, 1.0);
+      float d = dot(r, r);
+      if (d < first) {
+        second = first;
+        first = d;
+        owner = cell + g;
+      } else if (d < second) second = d;
+    }
+  }
+  // Half the difference of the distances to the two nearest middles: about how far it is to the gap between them.
+  float d = (sqrt(second) - sqrt(first)) * 0.5;
+  return vec2(d, hash12(owner + 7.3));
 }
 
 void main() {
@@ -152,7 +161,7 @@ void main() {
   // stays as thick all along.
   float thick = u_stones > 0.0 ? u_thickness : u_thickness * mix(1.12, 0.8, t);
   // Paint has rounded shoulders, and is pushed up into ridges just inside each edge.
-  float shoulder = smoothstep(0.0, min(2.4, w * 0.3), inside);
+  float shoulder = smoothstep(0.0, u_shoulder > 0.0 ? max(u_shoulder, 0.6 * px) : min(2.4, w * 0.3), inside);
   float lipAt = min(2.8, w * 0.28);
   float lipWidth = min(1.7, w * 0.2);
   float lipSize = 0.5 + 0.9 * vnoise(vec2(s * 0.07 + seed * 5.0, side * 3.0));

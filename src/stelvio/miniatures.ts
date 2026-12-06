@@ -235,7 +235,7 @@ function car(context: CanvasRenderingContext2D) {
 }
 
 // Someone on the climb on a white bike, in a red jersey, white helmet and white shoes, which is what stays
-// visible against the charcoal of the road.
+// visible against the grey of the road.
 function cyclist(context: CanvasRenderingContext2D) {
   const tyre = '#19191b';
   const skin = '#d29a78';

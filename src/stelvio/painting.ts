@@ -95,14 +95,35 @@ function strokeVertices(stroke: PaintStroke): number[] {
     line.push({ x: last[0] + endDirection[0] * i * STEP, y: last[1] + endDirection[1] * i * STEP, s: s + i * STEP, w: endWidth });
   }
 
+  // How far round the line turns between each point and the next, signed towards the +REACH side.
+  const turns = line.map((point, index) => {
+    const previous = line[Math.max(0, index - 1)]!;
+    const next = line[Math.min(line.length - 1, index + 1)]!;
+    const [ax, ay] = direction([previous.x, previous.y], [point.x, point.y]);
+    const [bx, by] = direction([point.x, point.y], [next.x, next.y]);
+    return Math.atan2(ax * by - ay * bx, ax * bx + ay * by);
+  });
+
   const out: number[] = [];
   line.forEach((point, index) => {
     const previous = line[Math.max(0, index - 1)]!;
     const next = line[Math.min(line.length - 1, index + 1)]!;
     const [tx, ty] = direction([previous.x, previous.y], [next.x, next.y]);
     // A wall's face hangs straight down the canvas, its top on the -REACH side.
-    const [nx, ny] = stroke.stones ? [0, point.w * REACH] : [-ty * point.w * REACH, tx * point.w * REACH];
-    out.push(point.x + nx, point.y + ny, point.s, REACH, point.w, point.x - nx, point.y - ny, point.s, -REACH, point.w);
+    if (stroke.stones) {
+      const ny = point.w * REACH;
+      out.push(point.x, point.y + ny, point.s, REACH, point.w, point.x, point.y - ny, point.s, -REACH, point.w);
+      return;
+    }
+    // On the inside of a bend tighter than the mesh is wide, its edge would fold back over itself: it stops short of
+    // the middle of the bend instead.
+    let turn = 0;
+    for (let k = -2; k <= 2; k++) turn += turns[Math.min(line.length - 1, Math.max(0, index + k))]!;
+    const radius = Math.abs(turn) > 1e-4 ? (STEP * 5) / Math.abs(turn) : Infinity;
+    const inner = Math.min(REACH, (radius * 0.9) / point.w);
+    const [plus, minus] = turn > 0 ? [inner, REACH] : [REACH, inner];
+    const [nx, ny] = [-ty * point.w, tx * point.w];
+    out.push(point.x + nx * plus, point.y + ny * plus, point.s, plus, point.w, point.x - nx * minus, point.y - ny * minus, point.s, -minus, point.w);
   });
   return out;
 }
@@ -269,6 +290,7 @@ export function createPainting(canvas: HTMLCanvasElement, tools: SVGSVGElement, 
       gl!.uniform4f(at('u_end'), stroke.lump, stroke.dry, stroke.front, stroke.pencil ? 1 : 0);
       gl!.uniform1f(at('u_stones'), stroke.stones ?? 0);
       gl!.uniform1f(at('u_blocks'), stroke.blocks ?? 0);
+      gl!.uniform1f(at('u_shoulder'), stroke.shoulder ?? 0);
       gl!.bindVertexArray(strokeArray);
       gl!.drawArrays(gl!.TRIANGLE_STRIP, mesh.first, mesh.count);
     } else {

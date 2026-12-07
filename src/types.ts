@@ -77,7 +77,6 @@ export interface Site {
   url: string;
   name: string;
   author: string;
-  role: string;
   description: string;
   github: string;
   source: string;

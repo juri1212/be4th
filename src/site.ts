@@ -4,9 +4,7 @@ export const SITE = {
   url: 'https://be4th.com',
   name: 'be4th',
   author: 'Juri Beforth',
-  role: 'Full-stack developer',
-  description:
-    'Juri Beforth is a full-stack developer building native macOS apps in Swift, backend services in Rust and web apps in React and TypeScript.',
+  description: 'Things Juri Beforth builds, mostly between rides: apps, side projects, notes and the odd experiment.',
   github: 'https://github.com/juri1212',
   source: 'https://github.com/juri1212/be4th',
   // Social preview for pages without their own image. 1200×630.

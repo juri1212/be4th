@@ -21,9 +21,9 @@ export default function SiteFooter() {
             be4th
           </a>
           <p>
-            {SITE.author}, {SITE.role.toLowerCase()}.
+            Projects and notes by {SITE.author},
             <br />
-            Apps, services and the pipelines that ship them.
+            mostly made between rides.
           </p>
         </div>
         <nav aria-label="Footer">

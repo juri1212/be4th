@@ -112,13 +112,13 @@ export function headFor(route: LoadedRoute): Head {
     case 'home':
       return {
         ...base,
-        title: `${SITE.author} · ${SITE.role}`,
+        title: SITE.author,
         description: SITE.description,
         jsonLd: {
           '@context': 'https://schema.org',
           '@graph': [
             { '@type': 'WebSite', name: SITE.name, url: SITE.url, description: SITE.description, inLanguage: 'en', publisher: person },
-            { ...person, jobTitle: SITE.role },
+            person,
           ],
         },
       };

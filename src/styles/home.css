@@ -433,6 +433,171 @@
   display: block;
 }
 
+/* The "days without" board, like the safety sign on a workshop wall: a hazard stripe across the top and a number card
+   hung on a hook for each count, each a little askew from being swapped by hand. */
+.since {
+  position: relative;
+  margin-top: 32px;
+  padding: 26px 20px 6px;
+  border: 1px solid var(--hairline-strong);
+  border-radius: 12px;
+  background: var(--surface);
+  overflow: hidden;
+}
+
+.since::before {
+  content: '';
+  position: absolute;
+  inset: 0 0 auto;
+  height: 8px;
+  background: repeating-linear-gradient(-45deg, var(--accent) 0 9px, transparent 9px 18px);
+  opacity: 0.85;
+}
+
+.since__title {
+  font-family: var(--display);
+  font-stretch: var(--condensed);
+  font-size: 1.375rem;
+  font-weight: 650;
+  line-height: 1;
+  color: var(--text);
+}
+
+.since__rows {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  column-gap: 20px;
+  margin-top: 6px;
+  padding: 0;
+  list-style: none;
+}
+
+.since__row {
+  display: grid;
+  grid-column: 1 / -1;
+  grid-template-columns: subgrid;
+  align-items: center;
+  padding: 14px 0;
+}
+
+.since__row + .since__row {
+  border-top: 1px dashed var(--hairline-strong);
+}
+
+.since__cards {
+  display: flex;
+  align-items: flex-end;
+  gap: 12px;
+}
+
+.since__slot {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 6px;
+}
+
+.since__slot small {
+  font-family: var(--display);
+  font-stretch: var(--condensed);
+  font-size: 0.9375rem;
+  font-weight: 500;
+  color: var(--muted);
+}
+
+/* The card hangs from a hook above its top edge, so it swings about that point. */
+.since__card {
+  position: relative;
+  display: inline-block;
+  min-width: 1.7em;
+  padding: 7px 7px 4px;
+  border-radius: 4px;
+  background: var(--text);
+  box-shadow: inset 0 -2px 0 rgb(0 0 0 / 0.12), 0 6px 14px -6px rgb(0 0 0 / 0.7);
+  font-family: var(--display);
+  font-stretch: var(--condensed);
+  font-size: 2.125rem;
+  font-weight: 750;
+  line-height: 1;
+  font-variant-numeric: tabular-nums;
+  text-align: center;
+  color: var(--on-accent);
+  transform: rotate(var(--tilt, 0deg));
+  transform-origin: 50% -6px;
+  animation: since-swap 0.9s var(--ease-out);
+}
+
+.since__card::before {
+  content: '';
+  position: absolute;
+  top: -7px;
+  left: 50%;
+  width: 6px;
+  height: 6px;
+  margin-left: -3px;
+  border-radius: 50%;
+  background: var(--muted);
+  box-shadow: 0 0 0 2px var(--surface);
+}
+
+.since__slot + .since__slot .since__card {
+  font-size: 1.5rem;
+  background: var(--accent);
+}
+
+.since__row:nth-child(1) .since__slot:first-child { --tilt: -3deg; }
+.since__row:nth-child(2) .since__slot:first-child { --tilt: 2deg; }
+.since__row:nth-child(3) .since__slot:first-child { --tilt: -1.5deg; }
+.since__row .since__slot + .since__slot { --tilt: 1deg; }
+
+@keyframes since-swap {
+  0% {
+    transform: rotate(calc(var(--tilt, 0deg) - 14deg));
+  }
+  40% {
+    transform: rotate(calc(var(--tilt, 0deg) + 7deg));
+  }
+  70% {
+    transform: rotate(calc(var(--tilt, 0deg) - 3deg));
+  }
+}
+
+.since__text {
+  display: grid;
+  gap: 3px;
+}
+
+.since__text strong {
+  font-size: 1rem;
+  font-weight: 600;
+  color: var(--text);
+}
+
+.since__text span {
+  font-size: 0.875rem;
+  color: var(--faint);
+}
+
+/* Too narrow to put the words beside the cards: they go beneath. */
+@media (max-width: 560px) {
+  .since {
+    padding-inline: 16px;
+  }
+
+  .since__rows {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .since__row {
+    gap: 10px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .since__card {
+    animation: none;
+  }
+}
+
 .highlights {
   display: grid;
   gap: 6px;

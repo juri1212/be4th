@@ -1,6 +1,7 @@
 import { useEffect, useLayoutEffect, useRef, useState, type ComponentProps } from 'react';
 import ActivityGraph, { ActivityLegend } from '../components/ActivityGraph';
 import RidePanel, { type RideAnchor } from '../components/RidePanel';
+import SinceBoard from '../components/SinceBoard';
 import SiteFooter from '../components/SiteFooter';
 import SiteHeader from '../components/SiteHeader';
 import Tags from '../components/Tags';
@@ -205,6 +206,7 @@ export default function Home() {
                 </div>
               )}
             </dl>
+            <SinceBoard />
             <div className="actions">
               <a className="button button--solid" href="#work">
                 See the work

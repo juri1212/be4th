@@ -104,3 +104,11 @@ export interface ActivityData {
   to: string;
   days: Record<string, number>;
 }
+
+// /data/since.json, written by scripts/fetch-activity.ts. ISO timestamps of when each thing last happened.
+export interface SinceData {
+  updated: string;
+  commit: string;
+  // Left out while Strava isn't set up, or without an activity in the last year.
+  activity?: string;
+}

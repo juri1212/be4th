@@ -24,7 +24,7 @@ const FACTS = [
   {
     name: 'The style',
     title: 'After Werner Bronkhorst',
-    facts: ['Paint laid on thick, and left the way the knife leaves it', 'A landscape reduced to colour and relief', 'Tiny figures, painted last with a fine brush'],
+    facts: ['Paint laid on thick in long pulls of the knife, and left the way the knife leaves it', 'A landscape reduced to colour and relief', 'Tiny figures, painted last with a fine brush'],
   },
 ];
 

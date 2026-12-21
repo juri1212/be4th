@@ -1,5 +1,5 @@
 import { useEffect, useId, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from 'react';
-import { POSTS, postUrl } from '../content';
+import { POSTS, PROJECTS, hasWriteUp, postUrl, projectUrl } from '../content';
 import { SITE, formatDate } from '../site';
 import { ArrowRight, External, Search } from './icons';
 
@@ -13,6 +13,7 @@ type PaletteItem = {
 const ITEMS: PaletteItem[] = [
   { group: 'Pages', label: 'Home', href: '/', keywords: 'start ride intro' },
   { group: 'Pages', label: 'Work', href: '/#work', keywords: 'projects apps portfolio' },
+  { group: 'Pages', label: 'Experiments', href: '/#experiments', keywords: 'garage stelvio 3d webgl fun' },
   { group: 'Pages', label: 'Activity', href: '/#activity', keywords: 'github strava contributions training graph' },
   { group: 'Pages', label: 'Writing', href: '/blog/', keywords: 'blog posts articles' },
   { group: 'Pages', label: 'Contact', href: '/#contact', keywords: 'get in touch reach email' },
@@ -27,6 +28,14 @@ const ITEMS: PaletteItem[] = [
     hint: formatDate(post.date, 'short'),
     href: postUrl(post),
     keywords: (post.tags ?? []).join(' '),
+  })),
+  // The other projects are found by their write-ups.
+  ...PROJECTS.filter((project) => !hasWriteUp(project)).map((project) => ({
+    group: 'Projects',
+    label: project.title,
+    hint: project.kind,
+    href: projectUrl(project),
+    keywords: project.tags.join(' '),
   })),
   { group: 'Elsewhere', label: 'GitHub', hint: 'juri1212', href: SITE.github, keywords: 'code profile' },
   { group: 'Elsewhere', label: 'Source of this site', href: SITE.source, keywords: 'github repository be4th' },

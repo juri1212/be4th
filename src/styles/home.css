@@ -619,6 +619,82 @@
   margin-top: 20px;
 }
 
+/* The pictures hang side by side at one height, each in its own proportions: 8:5 is twice as wide as 4:5. */
+.experiments {
+  display: grid;
+  grid-template-columns: minmax(0, 2fr) minmax(0, 1fr);
+  gap: 20px;
+  margin-top: 28px;
+  list-style: none;
+}
+
+.chapter .experiments a {
+  display: block;
+  color: var(--text);
+  text-decoration: none;
+}
+
+.experiments img {
+  display: block;
+  width: 100%;
+  height: auto;
+  border-radius: 10px;
+  box-shadow: 0 0 0 1px var(--hairline-strong);
+  transition: box-shadow 0.25s ease;
+}
+
+.experiments a:hover img {
+  box-shadow: 0 0 0 1px var(--accent);
+}
+
+.experiments strong {
+  display: block;
+  margin-top: 16px;
+  font-family: var(--display);
+  font-stretch: var(--condensed);
+  font-size: 1.625rem;
+  font-weight: 600;
+  line-height: 1.1;
+  transition: color 0.25s ease;
+}
+
+.experiments a:hover strong {
+  color: var(--accent);
+}
+
+.chapter .experiments p {
+  margin-top: 6px;
+  font-size: 1rem;
+  line-height: 1.5;
+}
+
+/* Too narrow to hang them side by side: one above the other, the painting beside its words so it doesn't fill the screen. */
+@media (max-width: 560px) {
+  .experiments {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 28px;
+  }
+
+  .experiments li:last-child {
+    display: grid;
+    grid-template-columns: 8.5rem minmax(0, 1fr);
+    grid-template-rows: auto 1fr;
+    column-gap: 18px;
+  }
+
+  .experiments li:last-child a {
+    display: contents;
+  }
+
+  .experiments li:last-child img {
+    grid-row: 1 / 3;
+  }
+
+  .experiments li:last-child strong {
+    margin-top: 4px;
+  }
+}
+
 .activity-graph {
   margin-top: 32px;
 }

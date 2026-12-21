@@ -31,7 +31,11 @@ export interface PostMeta {
   category?: string;
 }
 
-export interface Project extends PostMeta {
+// A project's chapter on the start page: the front matter of content/projects/*.md, or of a post that is its write-up.
+export interface Project {
+  slug: string;
+  title: string;
+  summary: string;
   featured: number;
   kind: string;
   year: string | number;
@@ -40,6 +44,8 @@ export interface Project extends PostMeta {
   tags: string[];
   links: PostLinks & { source: string };
 }
+
+export type WriteUp = PostMeta & Project;
 
 export interface Heading {
   id: string;

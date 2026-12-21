@@ -1,4 +1,4 @@
-import type { Post, PostMeta, Project } from './types';
+import type { Post, PostMeta, Project, WriteUp } from './types';
 
 // Metadata for every post is bundled eagerly (it's small and every page lists some of it).
 // Full bodies are loaded per page, so each page only downloads its own content.
@@ -9,11 +9,18 @@ export const POSTS = Object.values(
   import.meta.glob<PostMeta>('../content/posts/*.md', { query: '?meta', import: 'default', eager: true }),
 ).sort(byDate);
 
-// A project is a post with the extra front matter for its chapter on the start page.
-const isProject = (post: PostMeta): post is Project => post.featured !== undefined;
+// A post with the extra front matter for a chapter on the start page is the write-up of a project.
+const isWriteUp = (post: PostMeta): post is WriteUp => post.featured !== undefined;
 
-// Write-ups of things I've built. `featured` sets their order on the start page, where each gets its own stage.
-export const PROJECTS = POSTS.filter(isProject).sort((a, b) => a.featured - b.featured);
+export const WRITE_UPS = POSTS.filter(isWriteUp);
+
+// Projects without a write-up have the same front matter and no page of their own.
+const UNWRITTEN = Object.values(
+  import.meta.glob<Project>('../content/projects/*.md', { query: '?meta', import: 'default', eager: true }),
+);
+
+// Things I've built. `featured` sets their order on the start page, where each gets its own stage.
+export const PROJECTS: Project[] = [...WRITE_UPS, ...UNWRITTEN].sort((a, b) => a.featured - b.featured);
 
 const postBodies = import.meta.glob<Post>('../content/posts/*.md', { import: 'default' });
 
@@ -24,3 +31,9 @@ export async function loadPost(slug: string): Promise<Post> {
 }
 
 export const postUrl = (post: Pick<PostMeta, 'slug'>) => `/blog/${post.slug}/`;
+
+export const hasWriteUp = (project: Project) => WRITE_UPS.some((post) => post.slug === project.slug);
+
+// Where a project's title leads: its write-up, or the project itself while there is none.
+export const projectUrl = (project: Project) =>
+  hasWriteUp(project) ? postUrl(project) : (project.links.live ?? project.links.source);

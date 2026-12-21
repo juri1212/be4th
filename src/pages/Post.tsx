@@ -5,7 +5,7 @@ import ReadingProgress from '../components/ReadingProgress';
 import TableOfContents from '../components/TableOfContents';
 import Tags from '../components/Tags';
 import { ArrowLeft, External } from '../components/icons';
-import { POSTS, PROJECTS, postUrl } from '../content';
+import { POSTS, WRITE_UPS, postUrl } from '../content';
 import { SITE, formatDate } from '../site';
 import type { Post as PostData, PostLinks } from '../types';
 
@@ -14,7 +14,7 @@ const LINK_LABELS: Record<keyof PostLinks, string> = { download: 'Download', liv
 export default function Post({ post }: { post: PostData }) {
   const { meta, html, headings } = post;
   const articleRef = useRef<HTMLElement>(null);
-  const project = PROJECTS.find((item) => item.slug === meta.project);
+  const project = WRITE_UPS.find((item) => item.slug === meta.project);
   const links = Object.entries(meta.links ?? {}) as [keyof PostLinks, string][];
   const others = POSTS.filter((item) => item.slug !== meta.slug && item !== project).slice(0, 2);
 

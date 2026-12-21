@@ -6,44 +6,74 @@ import SiteFooter from '../components/SiteFooter';
 import SiteHeader from '../components/SiteHeader';
 import Tags from '../components/Tags';
 import { ArrowDown, External } from '../components/icons';
-import { POSTS, PROJECTS, postUrl } from '../content';
+import { POSTS, PROJECTS, hasWriteUp, postUrl, projectUrl } from '../content';
 import { clamp } from '../ride/math';
-import { FINISH_X, kmAt, xAtKm } from '../ride/route';
+import { FINISH_X, MARKERS, kmAt, xAtKm } from '../ride/route';
 import { STAGES } from '../ride/stages';
 import { SITE, formatDate, type NavLink } from '../site';
 import type { Project } from '../types';
 import '../styles/home.css';
 
 const STACKED_LAYOUT = '(max-width: 900px)';
-const WORK = PROJECTS.slice(0, 2);
+const WORK = PROJECTS.slice(0, 3);
+// Pages of this site made for the fun of it. The pictures show each one finished; `width` and `height` are the files' own.
+const EXPERIMENTS = [
+  {
+    href: '/garage/',
+    title: 'Loading up',
+    text: 'How a gravel bike travels on a 911 without roof rails, step by step in 3D.',
+    image: '/images/experiments/garage.webp',
+    width: 1200,
+    height: 750,
+    alt: 'A green 911 in a garage with a pink gravel bike mounted on its roof, front wheel off.',
+  },
+  {
+    href: '/stelvio/',
+    title: 'Stelvio',
+    text: 'The hairpins of the pass, painted in thick paint while you watch.',
+    image: '/images/experiments/stelvio.webp',
+    width: 600,
+    height: 750,
+    alt: 'A mountain pass in thick paint: snowy summits, green meadows and a grey road zigzagging up between them.',
+  },
+];
 // The project write-ups have their own chapters, so the writing section lists the other posts.
 // Until there are posts that aren't write-ups, it lists the write-ups rather than standing empty.
 const OTHER_POSTS = POSTS.filter((post) => !post.featured);
 const WRITING = OTHER_POSTS.length ? OTHER_POSTS : POSTS;
-const SECTIONS = { intro: 0, work: 1, activity: WORK.length + 1, writing: WORK.length + 2, contact: WORK.length + 3 };
+const SECTIONS = {
+  intro: 0,
+  work: 1,
+  experiments: WORK.length + 1,
+  activity: WORK.length + 2,
+  writing: WORK.length + 3,
+  contact: WORK.length + 4,
+};
 // Mirrors each chapter's heading, so the HUD can carry it once the real one scrolls under the ride panel.
-const HEADINGS = ['Juri Beforth', ...WORK.map((project) => project.title), 'Activity', 'Writing', 'Get in touch'];
+const HEADINGS = ['Juri Beforth', ...WORK.map((project) => project.title), 'Experiments', 'Activity', 'Writing', 'Get in touch'];
 // The intro sits at the start line and contact a few metres past the finish. Every chapter in between stops at
-// the stage scenery closest to an even split of the route, so the spacing stays roughly even as chapters change.
+// the stage scenery or named place closest to an even split of the route, so the spacing stays roughly even as chapters change.
 const ROUTE_KM = kmAt(FINISH_X);
-// Each stop is moved onto the nearest whole kilometre, so the HUD comes to rest on the same number as the gutter mark.
-const nearestStageAnchor = (km: number) =>
-  xAtKm(
-    Math.round(
-      kmAt(
-        STAGES.reduce((best, stage) =>
-          Math.abs(kmAt(stage.anchor) - km) < Math.abs(kmAt(best.anchor) - km) ? stage : best,
-        ).anchor,
-      ),
-    ),
-  );
+// In whole kilometres, so the HUD comes to rest on the same number as the gutter mark.
+const STOPS_KM = [...new Set([...STAGES.map((stage) => stage.anchor), ...MARKERS.map((marker) => marker.x)].map((x) => Math.round(kmAt(x))))].sort(
+  (a, b) => a - b,
+);
+// Each chapter gets a stop of its own: it picks from those past the previous chapter's and leaves enough for the ones after.
+function stopsFor(chapters: number): number[] {
+  const stops: number[] = [];
+  let next = 0;
+  for (let index = 0; index < chapters; index++) {
+    const target = (ROUTE_KM * (index + 1)) / (chapters + 1);
+    const free = STOPS_KM.slice(next, STOPS_KM.length - (chapters - index - 1));
+    const stop = free.reduce((best, km) => (Math.abs(km - target) < Math.abs(best - target) ? km : best));
+    next = STOPS_KM.indexOf(stop) + 1;
+    stops.push(xAtKm(stop));
+  }
+  return stops;
+}
 // The last chapter stops just over the line, with the gantry behind the rider rather than across them.
 const FINISH_CLEARANCE = 120;
-const ANCHORS = [
-  0,
-  ...HEADINGS.slice(1, -1).map((_, index) => nearestStageAnchor((ROUTE_KM * (index + 1)) / (HEADINGS.length - 1))),
-  FINISH_X + FINISH_CLEARANCE,
-];
+const ANCHORS = [0, ...stopsFor(HEADINGS.length - 2), FINISH_X + FINISH_CLEARANCE];
 // Where the rider is when each chapter is in focus, shown in the gutter like a road book.
 const KM_MARKS = ANCHORS.map((x) => (x >= FINISH_X ? 'Finish' : `${Math.round(kmAt(x))} km`));
 // Past the last chapter the rider rolls on through the finish while the footer comes up.
@@ -74,6 +104,7 @@ function Km({ index }: { index: number }) {
 
 function ProjectChapter({ project, index, ...props }: { project: Project; index: number } & ComponentProps<'section'>) {
   const { links } = project;
+  const writeUp = hasWriteUp(project);
   return (
     <section className="chapter chapter--project" aria-labelledby={`project-${project.slug}`} {...props}>
       <p className="chapter__meta">
@@ -81,7 +112,7 @@ function ProjectChapter({ project, index, ...props }: { project: Project; index:
         {project.kind}, {project.year}
       </p>
       <h2 id={`project-${project.slug}`}>
-        <a href={postUrl(project)}>{project.title}</a>
+        <a href={projectUrl(project)}>{project.title}</a>
       </h2>
       <p className="lede">{project.tagline}</p>
       <p>{project.summary}</p>
@@ -92,12 +123,14 @@ function ProjectChapter({ project, index, ...props }: { project: Project; index:
       </ul>
       <Tags items={project.tags} />
       <div className="actions">
-        <a className="button" href={postUrl(project)}>
-          Read the write-up
-        </a>
+        {writeUp && (
+          <a className="button" href={postUrl(project)}>
+            Read the write-up
+          </a>
+        )}
         {links.live && (
-          <a className="link" href={links.live}>
-            Live <External />
+          <a className={writeUp ? 'link' : 'button'} href={links.live}>
+            {writeUp ? 'Live' : 'Open the app'} <External />
           </a>
         )}
         <a className="link" href={links.source}>
@@ -193,7 +226,7 @@ export default function Home() {
               <div>
                 <dt>Featured</dt>
                 <dd>
-                  <a href={postUrl(PROJECTS[0])}>{PROJECTS[0].title}</a>
+                  <a href={projectUrl(PROJECTS[0])}>{PROJECTS[0].title}</a>
                   <span>{PROJECTS[0].tagline}</span>
                 </dd>
               </div>
@@ -224,6 +257,25 @@ export default function Home() {
               {...sectionProps(SECTIONS.work + index)}
             />
           ))}
+
+          <section id="experiments" className="chapter" {...sectionProps(SECTIONS.experiments)}>
+            <h2>
+              <Km index={SECTIONS.experiments} />
+              Experiments
+            </h2>
+            <p>Two pages made for the fun of it. Both run right here in the browser.</p>
+            <ul className="experiments">
+              {EXPERIMENTS.map(({ href, title, text, image, width, height, alt }) => (
+                <li key={href}>
+                  <a href={href}>
+                    <img src={image} width={width} height={height} alt={alt} loading="lazy" />
+                    <strong>{title}</strong>
+                  </a>
+                  <p>{text}</p>
+                </li>
+              ))}
+            </ul>
+          </section>
 
           <section id="activity" className="chapter" {...sectionProps(SECTIONS.activity)}>
             <h2>

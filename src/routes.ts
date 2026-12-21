@@ -1,7 +1,7 @@
 import type { ComponentType } from 'react';
-import { POSTS, PROJECTS, loadPost, postUrl } from './content';
+import { POSTS, WRITE_UPS, loadPost, postUrl } from './content';
 import { SITE, absoluteUrl } from './site';
-import type { Head, Post, Project } from './types';
+import type { Head, Post, WriteUp } from './types';
 
 // Every page of the site. The build prerenders each path; the browser resolves the same table to hydrate.
 export const PATHS = ['/', '/blog/', ...POSTS.map(postUrl), '/garage/', '/stelvio/', '/adventskalender/', '/imprint/', '/privacy/', '/404.html'];
@@ -90,7 +90,7 @@ const breadcrumbs = (...items: { name: string; url: string }[]) => ({
 });
 
 // Projects you can download are described as apps, so search engines know what they are and where to get them.
-const app = (meta: Project) => ({
+const app = (meta: WriteUp) => ({
   '@type': 'SoftwareApplication',
   '@id': `${absoluteUrl(postUrl(meta))}#app`,
   name: meta.title,
@@ -150,7 +150,7 @@ export function headFor(route: LoadedRoute): Head {
     case 'post': {
       const { meta, faq } = route.post;
       // A project's own write-up describes the project; a guide is about the project it names.
-      const project = PROJECTS.find((item) => item.slug === (meta.featured ? meta.slug : meta.project));
+      const project = WRITE_UPS.find((item) => item.slug === (meta.featured ? meta.slug : meta.project));
       const modified = meta.updated ?? meta.date;
       return {
         ...base,

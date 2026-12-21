@@ -14,7 +14,7 @@ npm run lint
 ## How it's built
 
 - **TypeScript** throughout, checked by `npm run typecheck` and before every build. `tsconfig.app.json` covers the site in `src/`; `tsconfig.node.json` covers the Vite config, `plugins/` and `scripts/`, which Node 24 runs as `.ts` without a build step. Types shared by both, like the shape of a post, live in `src/types.ts`.
-- **Content** lives in `content/posts/*.md`, with YAML frontmatter. `plugins/markdown.ts` turns each file into a module at build time: headings get anchors for the table of contents, and code blocks are highlighted with Shiki, so neither a Markdown parser nor a highlighter ships to the browser.
+- **Content** lives in `content/posts/*.md`, with YAML frontmatter; projects without a write-up are frontmatter only, in `content/projects/*.md`. `plugins/markdown.ts` turns each file into a module at build time: headings get anchors for the table of contents, and code blocks are highlighted with Shiki, so neither a Markdown parser nor a highlighter ships to the browser.
 - **Routes** are defined once in `src/routes.ts`. Each page is its own chunk.
 - **Prerendering:** `npm run build` builds the client, then a server bundle, then `scripts/prerender.ts` renders every route to `dist/<path>/index.html` and writes `sitemap.xml` and `robots.txt`. Each page's CSS and chunks are linked from the Vite manifest, and the browser hydrates the prerendered HTML.
 - **Deploy:** pushing to `main` builds the site and publishes `dist/` to GitHub Pages at be4th.com (`.github/workflows/deploy.yml`). Pages serves the prerendered `404.html` for unknown paths. Old URLs get small pages that refresh to their new location, written by `scripts/prerender.ts` (`REDIRECTS`), because Pages can't send real redirects.
@@ -96,4 +96,12 @@ os: macOS 26.1 or later # optional, with category, for downloadable apps
 category: UtilitiesApplication
 ```
 
-See `content/posts/duophonic.md` for a full example. The first two projects get a stage on the start page; `ANCHORS` in `src/pages/Home.tsx` picks which stages.
+See `content/posts/duophonic.md` for a full example.
+
+A project without a write-up goes in `content/projects/<slug>.md` instead: the fields above plus `title`, `summary` and `tags`, and no text. It gets the same chapter, whose title and button open the project itself (`links.live`), and isn't listed as a post. To write about it later, move the file to `content/posts/` and add a `date`, a `description` and the text. See `content/projects/gravel-world-series-map.md`.
+
+The first three projects get a stage on the start page; `stopsFor` in `src/pages/Home.tsx` picks where on the route each chapter stops.
+
+## The experiments on the start page
+
+`EXPERIMENTS` in `src/pages/Home.tsx` lists the pages shown there. Their pictures in `public/images/experiments/` are screenshots of the pages: the garage at the end of its sequence, by day and without the Christmas lights, and `/stelvio/?seed=48` when it's finished. Both show the 911, so its credit and its non-commercial licence apply to them too.

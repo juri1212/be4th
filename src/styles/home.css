@@ -404,6 +404,13 @@
   margin-top: 32px;
 }
 
+/* Close enough that a project's button and both of its links stay on one line on a phone. */
+@media (max-width: 560px) {
+  .chapter .actions {
+    column-gap: 14px;
+  }
+}
+
 /* The "days without" board, like the safety sign on a workshop wall: a hazard stripe across the top and a number card
    hung on a hook for each count, each a little askew from being swapped by hand. */
 .since {

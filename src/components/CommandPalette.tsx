@@ -29,11 +29,11 @@ const ITEMS: PaletteItem[] = [
     href: postUrl(post),
     keywords: (post.tags ?? []).join(' '),
   })),
-  // The other projects are found by their write-ups.
-  ...PROJECTS.filter((project) => !hasWriteUp(project)).map((project) => ({
+  // Projects with a write-up are found by it, so they are only listed here if they have a website as well.
+  ...PROJECTS.filter((project) => project.links.website || !hasWriteUp(project)).map((project) => ({
     group: 'Projects',
     label: project.title,
-    hint: project.kind,
+    hint: project.links.website ? 'Website' : project.kind,
     href: projectUrl(project),
     keywords: project.tags.join(' '),
   })),

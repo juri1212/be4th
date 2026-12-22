@@ -3,7 +3,7 @@ title: Duophonic
 description: Duophonic is a free macOS menu bar app that plays your Mac’s audio on two outputs at once, like two pairs of AirPods, and keeps them in sync. One switch instead of Audio MIDI Setup.
 summary: A menu bar app that sends sound to two devices together — two pairs of AirPods, headphones and speakers, or any two outputs — and keeps them in sync.
 date: "2026-10-10"
-updated: "2026-10-20"
+updated: "2026-12-22"
 tags: [Swift, SwiftUI, Core Audio, XCTest]
 featured: 1
 kind: macOS app
@@ -16,8 +16,10 @@ highlights:
   - Switch either output while playing, the music keeps going
   - Puts your previous outputs back when you stop, even after a crash
 image: /images/duophonic/og-image.jpg
+invite: Give it a listen
 links:
   download: https://github.com/juri1212/Duophonic/releases/latest/download/Duophonic.zip
+  website: https://duophonic.be4th.com/
   source: https://github.com/juri1212/Duophonic
 ---
 
@@ -34,6 +36,8 @@ macOS *can* play to several devices at once, through a Multi-Output Device in Au
 3. Turn on **Audio Sharing**. Everything your Mac plays now goes to both, in sync.
 
 To stop, flip the switch off, quit, or just pick another output in Control Center.
+
+Want to try it before you install anything? Put your headphones on and [play with the panel on the Duophonic website](https://duophonic.be4th.com/#try): your left ear is one output, your right ear the other.
 
 ## Why not Audio MIDI Setup?
 

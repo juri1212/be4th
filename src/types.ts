@@ -1,7 +1,10 @@
 // Shapes shared by the site and its build tooling. Types only, so Node and the browser can both import them.
 
 export interface PostLinks {
+  // The project itself, running in the browser.
   live?: string;
+  // A site of its own about the project.
+  website?: string;
   source?: string;
   download?: string;
 }
@@ -27,6 +30,8 @@ export interface PostMeta {
   tagline?: string;
   highlights?: string[];
   links?: PostLinks;
+  // What the start page's button to `links.website` says, if not "Visit the website".
+  invite?: string;
   os?: string;
   category?: string;
 }
@@ -43,6 +48,7 @@ export interface Project {
   highlights: string[];
   tags: string[];
   links: PostLinks & { source: string };
+  invite?: string;
 }
 
 export type WriteUp = PostMeta & Project;

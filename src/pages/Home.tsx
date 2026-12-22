@@ -123,14 +123,19 @@ function ProjectChapter({ project, index, ...props }: { project: Project; index:
       </ul>
       <Tags items={project.tags} />
       <div className="actions">
+        {links.website && (
+          <a className="button" href={links.website}>
+            {project.invite ?? 'Visit the website'} <External />
+          </a>
+        )}
         {writeUp && (
-          <a className="button" href={postUrl(project)}>
-            Read the write-up
+          <a className={links.website ? 'link' : 'button'} href={postUrl(project)}>
+            {links.website ? 'Write-up' : 'Read the write-up'}
           </a>
         )}
         {links.live && (
-          <a className={writeUp ? 'link' : 'button'} href={links.live}>
-            {writeUp ? 'Live' : 'Open the app'} <External />
+          <a className={links.website || writeUp ? 'link' : 'button'} href={links.live}>
+            {links.website || writeUp ? 'Live' : 'Open the app'} <External />
           </a>
         )}
         <a className="link" href={links.source}>

@@ -379,8 +379,7 @@
   color: inherit;
 }
 
-.chapter p a,
-.chapter .now a {
+.chapter p a {
   color: var(--text);
   text-decoration: underline;
   text-decoration-color: rgb(243 195 187 / 0.55);
@@ -388,8 +387,7 @@
   transition: text-decoration-color 0.2s ease;
 }
 
-.chapter p a:hover,
-.chapter .now a:hover {
+.chapter p a:hover {
   text-decoration-color: var(--accent);
 }
 
@@ -404,33 +402,6 @@
 
 .chapter .actions {
   margin-top: 32px;
-}
-
-.now {
-  display: grid;
-  gap: 10px;
-  margin-top: 28px;
-}
-
-.now div {
-  display: grid;
-  grid-template-columns: 7.5rem minmax(0, 1fr);
-  gap: 16px;
-  align-items: baseline;
-}
-
-.now dt {
-  font-size: 0.9375rem;
-  color: var(--faint);
-}
-
-.now dd {
-  font-size: 0.9375rem;
-  color: var(--muted);
-}
-
-.now dd span {
-  display: block;
 }
 
 /* The "days without" board, like the safety sign on a workshop wall: a hazard stripe across the top and a number card
@@ -1019,11 +990,6 @@
 
   .story > .site-header .palette-button__label {
     display: none;
-  }
-
-  .now div {
-    grid-template-columns: minmax(0, 1fr);
-    gap: 6px;
   }
 
   .chapter__km {

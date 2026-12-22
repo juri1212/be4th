@@ -199,8 +199,6 @@ export default function Home() {
     'data-active': active === index,
   });
 
-  const latestPost = WRITING[0];
-
   return (
     <div className="page">
       <RidePanel
@@ -222,23 +220,6 @@ export default function Home() {
             <p className="lede">
               Here's what I build, mostly between rides.
             </p>
-            <dl className="now">
-              <div>
-                <dt>Featured</dt>
-                <dd>
-                  <a href={projectUrl(PROJECTS[0])}>{PROJECTS[0].title}</a>
-                  <span>{PROJECTS[0].tagline}</span>
-                </dd>
-              </div>
-              {latestPost && (
-                <div>
-                  <dt>Latest post</dt>
-                  <dd>
-                    <a href={postUrl(latestPost)}>{latestPost.title}</a>
-                  </dd>
-                </div>
-              )}
-            </dl>
             <SinceBoard />
             <div className="actions">
               <a className="button button--solid" href="#work">

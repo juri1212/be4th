@@ -9,7 +9,7 @@ import { POSTS, WRITE_UPS, postUrl } from '../content';
 import { SITE, formatDate } from '../site';
 import type { Post as PostData, PostLinks } from '../types';
 
-const LINK_LABELS: Record<keyof PostLinks, string> = { download: 'Download', live: 'Open the app', source: 'Source on GitHub' };
+const LINK_LABELS: Record<keyof PostLinks, string> = { download: 'Download', live: 'Open the app', website: 'Website', source: 'Source on GitHub' };
 
 export default function Post({ post }: { post: PostData }) {
   const { meta, html, headings } = post;

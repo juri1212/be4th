@@ -103,7 +103,7 @@ const app = (meta: WriteUp) => ({
   author: person,
   isAccessibleForFree: true,
   offers: { '@type': 'Offer', price: 0, priceCurrency: 'USD' },
-  sameAs: [meta.links.source].filter(Boolean),
+  sameAs: [meta.links.website, meta.links.source].filter(Boolean),
 });
 
 export function headFor(route: LoadedRoute): Head {

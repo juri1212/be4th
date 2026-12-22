@@ -34,6 +34,6 @@ export const postUrl = (post: Pick<PostMeta, 'slug'>) => `/blog/${post.slug}/`;
 
 export const hasWriteUp = (project: Project) => WRITE_UPS.some((post) => post.slug === project.slug);
 
-// Where a project's title leads: its write-up, or the project itself while there is none.
+// Where a project's title leads: its website, else its write-up, or the project itself while there is neither.
 export const projectUrl = (project: Project) =>
-  hasWriteUp(project) ? postUrl(project) : (project.links.live ?? project.links.source);
+  project.links.website ?? (hasWriteUp(project) ? postUrl(project) : (project.links.live ?? project.links.source));

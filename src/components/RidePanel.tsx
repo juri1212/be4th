@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState, type RefObject } from 'react';
+import { moving } from '../drawn';
 import { clamp, lerp } from '../ride/math';
 import Hud, { type Chapter } from './Hud';
 import Scene, { FOCUS_Y, FOCUS_Y_STACKED } from './Scene';
@@ -89,6 +90,8 @@ export default function RidePanel({ anchorsRef, panelRef, stackedQuery, chapter 
     let current = scrollToWorld(anchorsRef.current, window.scrollY);
     let last = performance.now();
     let frame: number;
+    // Set while the rider is on the way.
+    let arrive: (() => void) | null = moving();
     const tick = (now: number) => {
       const dt = Math.min((now - last) / 1000, 0.25);
       last = now;
@@ -96,10 +99,18 @@ export default function RidePanel({ anchorsRef, panelRef, stackedQuery, chapter 
       current = reducedMotion.matches ? target : lerp(current, target, 1 - Math.exp(-dt * 5));
       if (Math.abs(target - current) < 0.05) current = target;
       setX(Math.round(current * 100) / 100);
+      if (current !== target) arrive ??= moving();
+      else if (arrive) {
+        arrive();
+        arrive = null;
+      }
       frame = requestAnimationFrame(tick);
     };
     frame = requestAnimationFrame(tick);
-    return () => cancelAnimationFrame(frame);
+    return () => {
+      cancelAnimationFrame(frame);
+      arrive?.();
+    };
   }, [anchorsRef]);
 
   return (

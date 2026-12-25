@@ -239,7 +239,7 @@ export default function Home() {
               key={project.slug}
               project={project}
               index={SECTIONS.work + index}
-              id={index === 0 ? 'work' : undefined}
+              id={index === 0 ? 'work' : project.slug}
               {...sectionProps(SECTIONS.work + index)}
             />
           ))}

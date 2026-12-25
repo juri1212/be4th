@@ -7,6 +7,7 @@ import TownHall from '../components/TownHall';
 import { DOOR_COUNT, currentDate, daysUntil, doorsDue, loadOpened, saveOpened, storageKey } from '../advent/calendar';
 import { loadDrawings } from '../advent/drawings/load';
 import { DOORS, VIEW, type Door } from '../advent/townhall';
+import { useMoving } from '../drawn';
 import '../styles/advent.css';
 
 const percent = (value: number) => `${(value * 100).toFixed(3)}%`;
@@ -35,6 +36,7 @@ function statusFor(due: number, opened: number[], now: Date): string {
 export default function Adventskalender() {
   // Prerendered without a date: the visitor's clock decides which doors are due.
   const [now, setNow] = useState<Date | null>(null);
+  useMoving(now === null);
   const [opened, setOpened] = useState<number[]>([]);
   const [reading, setReading] = useState<{ door: Door; again: boolean } | null>(null);
   const [locked, setLocked] = useState<{ day: number; count: number } | null>(null);

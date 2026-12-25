@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState, useSyncExternalStore, type CSSProperties } from 'react';
 import PageLayout from '../components/PageLayout';
 import { FairyLights, Moon, Pause, Play, Sun } from '../components/icons';
+import { useMoving } from '../drawn';
 import type { Garage as GarageScene, GarageState } from '../garage/scene';
 import { DURATION, STEPS } from '../garage/timeline';
 import { CHRISTMAS } from '../site';
@@ -39,6 +40,7 @@ export default function Garage() {
   const host = useRef<HTMLDivElement>(null);
   const scene = useRef<GarageScene | null>(null);
   const [status, setStatus] = useState<Status>('loading');
+  useMoving(status === 'loading');
   const [time, setTime] = useState(0);
   const [step, setStep] = useState(0);
   const [state, setState] = useState<GarageState>({ playing: false, following: true, car: 'loading', waiting: false });

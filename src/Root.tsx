@@ -1,5 +1,6 @@
 import { useEffect } from 'react';
 import CommandPalette from './components/CommandPalette';
+import { moving } from './drawn';
 import { headFor, type LoadedRoute } from './routes';
 // Self-hosted, so no visitor data goes to a font CDN.
 import '@fontsource-variable/archivo/standard.css';
@@ -11,6 +12,9 @@ export default function Root({ route }: { route: LoadedRoute }) {
   useEffect(() => {
     document.title = headFor(route).title;
   }, [route]);
+
+  // The page itself is there now. Whatever in it still has to load or move has said so before this runs.
+  useEffect(() => moving()(), []);
 
   return (
     <>

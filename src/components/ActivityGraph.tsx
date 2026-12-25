@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
+import { useMoving } from '../drawn';
 import { ACTIVITY, formatDate } from '../site';
 import type { ActivityData } from '../types';
 
@@ -108,6 +109,7 @@ export default function ActivityGraph({ kind }: { kind: ActivityKind }) {
   const scrollerRef = useRef<HTMLDivElement>(null);
   const [data, setData] = useState<ActivityData | null>(null);
   const [failed, setFailed] = useState(false);
+  useMoving(!data && !failed);
 
   useEffect(() => {
     let cancelled = false;

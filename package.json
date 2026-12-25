@@ -4,14 +4,14 @@
   "version": "0.0.0",
   "type": "module",
   "scripts": {
-    "dev": "vite",
+    "dev": "vite --bypass-lock",
     "build": "tsc -b && vite build && vite build --ssr src/entry-server.tsx --outDir .ssr && node scripts/prerender.ts",
     "typecheck": "tsc -b",
     "lint": "oxlint",
     "fetch-activity": "node scripts/fetch-activity.ts",
     "strava-auth": "node scripts/strava-auth.ts",
     "measure": "node scripts/measure-garage.ts",
-    "preview": "vite preview"
+    "preview": "vite preview --bypass-lock"
   },
   "dependencies": {
     "@fontsource-variable/archivo": "^5.3.1",

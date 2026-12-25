@@ -2,6 +2,7 @@
 // height, and a lighting pass turns the height into relief. Finished strokes are kept in one pair of targets; the
 // strokes still going on are drawn over a copy of it every frame. Every stroke is a function of time, so going back
 // means painting the canvas again from blank, which takes a frame.
+import { moving } from '../drawn';
 import { CANVAS, DURATION, STEP, compose, progress, stepAt, toolAt, viewAt, type PaintStroke, type Stroke, type ToolPose, type View } from './composition';
 import { SPRITES, drawAtlas } from './miniatures';
 import { COPY_FS, LIGHT_FS, QUAD_VS, SPRITE_FS, SPRITE_VS, STROKE_FS, STROKE_VS } from './shaders';
@@ -233,6 +234,12 @@ export function createPainting(canvas: HTMLCanvasElement, tools: SVGSVGElement, 
   let frame = 0;
   let last = 0;
   let disposed = false;
+  // Set while the painting is playing.
+  let rest: (() => void) | null = null;
+  const comeToRest = () => {
+    rest?.();
+    rest = null;
+  };
 
   function resize() {
     const ratio = Math.min(window.devicePixelRatio || 1, 2);
@@ -448,6 +455,7 @@ export function createPainting(canvas: HTMLCanvasElement, tools: SVGSVGElement, 
     draw();
     if (time >= DURATION) {
       playing = false;
+      comeToRest();
       events.onState({ playing });
     } else frame = requestAnimationFrame(tick);
   }
@@ -463,6 +471,7 @@ export function createPainting(canvas: HTMLCanvasElement, tools: SVGSVGElement, 
       if (playing) return;
       if (time >= DURATION) time = 0;
       playing = true;
+      rest ??= moving();
       last = performance.now();
       events.onState({ playing });
       frame = requestAnimationFrame(tick);
@@ -471,15 +480,18 @@ export function createPainting(canvas: HTMLCanvasElement, tools: SVGSVGElement, 
       if (!playing) return;
       playing = false;
       cancelAnimationFrame(frame);
+      comeToRest();
       events.onState({ playing });
     },
     seek(to: number) {
       time = Math.min(DURATION, Math.max(0, to));
       draw();
+      if (!playing) moving()();
     },
     dispose() {
       disposed = true;
       playing = false;
+      comeToRest();
       cancelAnimationFrame(frame);
       observer.disconnect();
       release(kept);

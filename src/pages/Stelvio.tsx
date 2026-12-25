@@ -2,6 +2,7 @@ import { useEffect, useRef, useState, type CSSProperties } from 'react';
 import PageLayout from '../components/PageLayout';
 import PaintTools from '../components/PaintTools';
 import { Pause, Play } from '../components/icons';
+import { useMoving } from '../drawn';
 import { DURATION, HAIRPIN_COUNT, STEPS } from '../stelvio/composition';
 import type { Painting } from '../stelvio/painting';
 import '../styles/stelvio.css';
@@ -35,6 +36,7 @@ export default function Stelvio() {
   const tools = useRef<SVGSVGElement>(null);
   const painting = useRef<Painting | null>(null);
   const [status, setStatus] = useState<Status>('loading');
+  useMoving(status === 'loading');
   const [time, setTime] = useState(0);
   const [step, setStep] = useState(0);
   const [playing, setPlaying] = useState(false);

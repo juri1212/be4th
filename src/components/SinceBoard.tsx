@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react';
+import { moving } from '../drawn';
 import { LAST_PORSCHE_DRIVE } from '../site';
 import type { SinceData } from '../types';
 
@@ -62,10 +63,12 @@ export default function SinceBoard() {
 
   useEffect(() => {
     let cancelled = false;
+    const arrived = moving();
     fetch('/data/since.json')
       .then((response) => (response.ok ? response.json() : Promise.reject(new Error(`HTTP ${response.status}`))))
       .then((json: SinceData) => !cancelled && setData(json))
-      .catch(() => {});
+      .catch(() => {})
+      .finally(arrived);
     setNow(Date.now());
     const timer = setInterval(() => setNow(Date.now()), 15 * 1000);
     return () => {

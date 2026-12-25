@@ -16,6 +16,7 @@ import {
 } from 'three';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 import { FRONT_AXLE, PARTS, REAR_AXLE, WHEEL_APART, WHEEL_RADIUS, bikePose, buildBike } from './bike';
+import { moving } from '../drawn';
 import { CHRISTMAS } from '../site';
 import { buildCar } from './car';
 import { buildFairyLights } from './fairylights';
@@ -305,6 +306,12 @@ export async function createGarage(canvas: HTMLCanvasElement, events: GarageEven
   let frame = 0;
   let last = 0;
   let disposed = false;
+  // Set until the picture has come to rest: the sequence is paused, and the car, the lights and the camera are where they belong.
+  let rest: (() => void) | null = moving();
+  const stir = () => {
+    rest ??= moving();
+    dirty = true;
+  };
   // Whether a frame of the sequence playing has been drawn yet.
   let animating = false;
   let carState: GarageState['car'] = 'loading';
@@ -396,7 +403,14 @@ export async function createGarage(canvas: HTMLCanvasElement, events: GarageEven
     }
     // While the visitor holds the camera, the controls keep it gliding after they let go.
     if (!following && controls.update()) dirty = true;
-    if (!dirty) return;
+    if (!dirty) {
+      if (rest && !playing && carState !== 'loading') {
+        rest();
+        rest = null;
+      }
+      return;
+    }
+    rest ??= moving();
     dirty = false;
     render();
     if (playing && !animating) {
@@ -472,6 +486,7 @@ export async function createGarage(canvas: HTMLCanvasElement, events: GarageEven
     play() {
       if (time >= DURATION) time = 0;
       playing = true;
+      stir();
       emitState();
       checkWaiting();
     },
@@ -486,12 +501,12 @@ export async function createGarage(canvas: HTMLCanvasElement, events: GarageEven
       time = Math.min(target, reach());
       events.onTime(time, stepAt(time));
       checkWaiting();
-      dirty = true;
+      stir();
     },
     follow() {
       following = true;
       rejoin = 0;
-      dirty = true;
+      stir();
       emitState();
     },
     view(position, target) {
@@ -499,17 +514,20 @@ export async function createGarage(canvas: HTMLCanvasElement, events: GarageEven
       camera.position.fromArray(position);
       controls.target.fromArray(target);
       controls.update();
-      dirty = true;
+      stir();
       emitState();
     },
     night(on) {
       nightGoal = on ? 1 : 0;
+      stir();
     },
     christmas(on) {
       christmasGoal = on ? 1 : 0;
+      stir();
     },
     dispose() {
       disposed = true;
+      rest?.();
       cancelAnimationFrame(frame);
       observer.disconnect();
       controls.dispose();

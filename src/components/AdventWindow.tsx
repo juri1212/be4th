@@ -2,6 +2,7 @@ import { Fragment, useEffect, useLayoutEffect, useRef, useState, type CSSPropert
 import { FACTS } from '../advent/facts';
 import { digitsOf, type Door } from '../advent/townhall';
 import { zoomIn } from '../advent/zoom';
+import { useMoving } from '../drawn';
 import { AdventLeaf } from './AdventDoor';
 import AdventDrawing from './AdventDrawing';
 
@@ -32,6 +33,7 @@ export default function AdventWindow({ door, again, onOpen, onClose }: AdventWin
   const camera = useRef<Animation[]>([]);
   const [arrived, setArrived] = useState(again);
   const [leaving, setLeaving] = useState(false);
+  useMoving(!arrived || leaving);
   const fact = FACTS[door.day - 1]!;
   const digits = digitsOf(door.day);
 
